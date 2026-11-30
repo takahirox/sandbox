@@ -5,13 +5,11 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { dataset, heldOut, seeded, memoryStorage } from './dataset.mjs';
-import { canonicalTarget, createSession } from '../../projects/kids-ai-quiz/quiz.mjs';
-import { generateRound } from '../../projects/kids-ai-quiz/generate.mjs';
-import { loadModel, modelURL } from '../../projects/kids-ai-quiz/model.mjs';
-import { verifyRound } from '../../projects/kids-ai-quiz/verify.mjs';
+import { canonicalTarget } from '../../projects/kids-ai-quiz/content.mjs';
+import { reasoningFamily } from '../../projects/kids-ai-quiz/generate.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
-const baseline = '1d8075bbea02d3acf4191f2c33684a743cd5f295';
+const baseline = '60205e014ea882d858aa7c26ebd082ac7402cb95';
 const project = 'projects/kids-ai-quiz';
 const visits = 24;
 const roundsPerVisit = 12;
@@ -20,9 +18,10 @@ const nearWindow = 6;
 async function unpackBaseline(directory) {
   const git = (...args) => execFileSync('git', args, { cwd: root });
   const files = git('ls-tree', '--name-only', baseline + ':' + project).toString().trim().split('\n');
-  await mkdir(join(directory, project), { recursive: true });
-  await Promise.all(files.map(file =>
-    writeFile(join(directory, project, file), git('show', baseline + ':' + project + '/' + file))));
+  const teacher = 'scripts/kids-ai-quiz/dataset.mjs';
+  await Promise.all([project, 'scripts/kids-ai-quiz'].map(path => mkdir(join(directory, path), { recursive: true })));
+  await Promise.all([...files.map(file => project + '/' + file), teacher].map(path =>
+    writeFile(join(directory, path), git('show', baseline + ':' + path))));
 }
 
 function description(item) {
@@ -32,112 +31,140 @@ function description(item) {
   };
 }
 
-function sample(startVisit) {
-  const seen = new Set(), first = new Set(), recent = [];
-  const topics = {}, examples = {}, unseen = {}, newPositionScenes = new Set(), selectiveTargets = new Set();
-  const teacherScenes = new Set([...dataset()].filter(row => row[0] === 'positions').map(row => row[1]));
-  let recentExact = 0, fallback = 0;
-  for (let visit = 0; visit < visits; visit++) {
-    const next = startVisit(seeded(68 + visit), visit);
-    for (let round = 0; round < roundsPerVisit; round++) {
-      const item = next();
+function moderate(item) {
+  const family = reasoningFamily(canonicalTarget(item.key));
+  return ['add', 'take', 'select', 'compare', 'sequence', 'pattern', 'odd', 'two', 'effect'].includes(family)
+    || item.key.startsWith('neighbor:') || item.key === 'part:melon' || item.key === 'part:banana';
+}
+
+function sampleMetrics(sessions, isHeldOut) {
+  const exact = new Set(), instances = new Set(), first = new Set();
+  const families = {}, formats = {}, examples = {}, unseen = {};
+  const recent = [];
+  let recentExact = 0, recentNear = 0, withinVisitNear = 0;
+  let model = 0, fallback = 0, task = 0, total = 0;
+  let numeric = 0, nearbyNumbers = 0;
+  for (const rounds of sessions) {
+    first.add(canonicalTarget(rounds[0].key));
+    for (const [index, item] of rounds.entries()) {
       const key = canonicalTarget(item.key);
-      const family = key.split(':', 1)[0];
-      if (!round) first.add(key);
-      recentExact += Number(recent.includes(key));
-      recent.push(key);
+      const family = reasoningFamily(key);
+      const example = description(item);
+      const format = item.topic;
+      // Ignore answer permutations. Keep the displayed wording and pictured
+      // stimulus, including picture layout, when comparing exact displays.
+      exact.add(JSON.stringify([item.question, item.clue, [...example.choices].sort(), example.answer]));
+      recentExact += Number(recent.some(row => row.key === key));
+      const similar = row => row.key !== key && row.family === family;
+      recentNear += Number(recent.some(similar));
+      if (index) withinVisitNear += Number(recent.slice(-index).some(similar));
+      recent.push({ key, family });
       if (recent.length > nearWindow) recent.shift();
+
+      model += Number(item.source === 'model');
       fallback += Number(item.source === 'fallback');
-      const info = topics[item.topic] ??= { rounds: 0, distinct: 0 };
+      task += Number(moderate(item));
+      total++;
+      if (item.choices.every(choice => /^[0-9]$/.test(choice.label))) {
+        numeric++;
+        nearbyNumbers += Number(item.choices.every(choice => Math.abs(Number(example.answer) - Number(choice.label)) <= 3));
+      }
+      const info = families[family] ??= { rounds: 0, instances: 0 };
       info.rounds++;
-      info.distinct += Number(!seen.has(key));
-      if (!seen.has(key)) {
-        const audit = examples[item.topic] ??= [];
-        if (audit.length < 2) audit.push(description(item));
+      formats[format] = (formats[format] ?? 0) + 1;
+      if (!instances.has(key)) {
+        info.instances++;
+        const audit = examples[format] ??= [];
+        if (audit.length < 2) audit.push(example);
       }
-      if (item.source === 'model' && heldOut(item.key)) unseen[key] ??= description(item);
-      if (item.source === 'model' && family === 'select') selectiveTargets.add(key);
-      if (item.source === 'model' && family === 'position') {
-        const scene = item.clue.spoken.replace('ひだりから、', '').replaceAll('、', ' ');
-        if (!teacherScenes.has(scene)) newPositionScenes.add(scene);
-      }
-      seen.add(key);
+      if (item.source === 'model' && isHeldOut(item.key)) unseen[item.topic] ??= example;
+      instances.add(key);
     }
   }
   return {
-    distinct: seen.size, revisits: visits * roundsPerVisit - seen.size, distinctOpeners: first.size,
-    recentExact, fallback, topics, unseen,
-    selectiveTargets: selectiveTargets.size, novelPositionScenes: newPositionScenes.size, examples,
+    total, model, fallback, difficulty: { accessible: total - task, moderate: task },
+    numeric, nearbyNumbers, distinctFamilies: Object.keys(families).length, distinctInstances: instances.size,
+    displayRevisits: total - exact.size, instanceRevisits: total - instances.size,
+    distinctOpeners: first.size, recentExact, recentNear, withinVisitNear, families, formats, unseen, examples,
   };
 }
 
 async function compareContent(directory) {
-  const url = file => pathToFileURL(join(directory, project, file));
-  const old = await import(url('quiz.mjs'));
-  const oldModel = await import(url('model.mjs'));
-  const { sample: sampleToken, memoryBytes } = await oldModel.instantiateModel(await readFile(oldModel.modelURL));
-  const before = sample((random, visit) => {
-    const modelRandom = seeded(64000 + visit);
-    const session = old.createSession(random);
-    let first = true;
-    return () => {
-      if (first) {
-        first = false;
-        return old.firstQuestion;
-      }
-      const fact = session.next();
-      const proposals = Array.from({ length: oldModel.attempts }, () =>
-        oldModel.generateTokens(sampleToken, fact.topic, modelRandom));
-      return proposals.map(tokens => old.validate(fact, tokens)).find(Boolean) ?? old.fallback(fact, random);
-    };
-  });
-
-  const { buffer } = await readFile(modelURL);
-  const model = loadModel(buffer);
-  function evaluateModel(reload) {
-    const storage = memoryStorage();
-    const recent = [];
-    let attempted = 0, rejected = 0;
-    const results = sample(random => {
-      if (!reload) recent.length = 0;
-      const fallback = createSession({ random, storage });
-      return () => {
-        const seed = Math.floor(random() * 2 ** 32);
-        const result = generateRound(model, recent, seeded(seed));
-        attempted += result.attempts;
-        rejected += result.invalid;
-        const last = recent.at(-1);
-        const item = result.item ?? { ...fallback.next(last?.source === 'model' ? last.key : undefined), source: 'fallback' };
-        const previous = recent.findIndex(row => row.key === item.key);
-        if (previous >= 0) recent.splice(previous, 1);
-        recent.push(item);
-        if (recent.length > 160) recent.shift();
-        return item;
+  const results = [];
+  const teacherRows = [...dataset()];
+  for (const source of [directory, root]) {
+    const load = file => import(pathToFileURL(join(source, project, file)).href);
+    const [{ loadModel, modelURL }, { modelSession }, { createSession }, { generateRound }, { verifyRound }]
+      = await Promise.all(['model', 'session', 'quiz', 'generate', 'verify'].map(name => load(name + '.mjs')));
+    const isHeldOut = source === root ? heldOut
+      : (await import(pathToFileURL(join(source, 'scripts/kids-ai-quiz/dataset.mjs')).href)).heldOut;
+    const weights = await readFile(modelURL);
+    const model = loadModel(weights.buffer.slice(weights.byteOffset, weights.byteOffset + weights.byteLength));
+    async function evaluate(mode) {
+      const sharedStorage = memoryStorage();
+      const sessions = [];
+      let attempted = 0, rejected = 0;
+      const originWorker = globalThis.Worker;
+      globalThis.Worker = mode === 'fallback' ? undefined : class {
+        terminate() {}
+        postMessage({ seed, recent }) {
+          const result = generateRound(model, recent, seeded(seed));
+          attempted += result.attempts;
+          rejected += result.invalid;
+          this.onmessage({ data: { ready: true } });
+          this.onmessage({ data: result });
+        }
       };
-    });
-    return { ...results, attempted, rejected };
-  }
+      try {
+        for (let visit = 0; visit < visits; visit++) {
+          const storage = mode === 'fresh' ? memoryStorage() : sharedStorage;
+          const random = seeded(68 + visit);
+          const session = modelSession({ random, storage });
+          const rounds = [];
+          let fallback;
+          try {
+            for (let round = 0; round < roundsPerVisit; round++) {
+              let item = await session.generate();
+              if (!item) {
+                const previous = rounds.at(-1);
+                fallback ??= createSession({ random, storage });
+                item = { ...fallback.next(previous?.source === 'model' ? previous.key : undefined), source: 'fallback' };
+              }
+              session.remember(item);
+              rounds.push(item);
+            }
+          } finally {
+            session.stop();
+          }
+          sessions.push(rounds);
+        }
+      } finally {
+        globalThis.Worker = originWorker;
+      }
+      return { ...sampleMetrics(sessions, isHeldOut), attempted, rejected };
+    }
 
-  const fallbackStorage = memoryStorage();
-  const fallback = sample(random => {
-    const session = createSession({ random, storage: fallbackStorage });
-    return () => ({ ...session.next(), source: 'fallback' });
-  });
-  const rawRandom = seeded(63), raw = {};
-  for (let i = 0; i < 1000; i++) {
-    const fields = model.generate(rawRandom);
-    const stats = raw[fields[0] || 'malformed'] ??= { total: 0, invalid: 0 };
-    stats.total++;
-    stats.invalid += Number(!verifyRound(fields, () => 0.5));
+    const rawRandom = seeded(63), raw = {};
+    for (let i = 0; i < 1000; i++) {
+      const fields = model.generate(rawRandom);
+      const stats = raw[fields[0] || 'malformed'] ??= { total: 0, invalid: 0 };
+      stats.total++;
+      stats.invalid += Number(!verifyRound(fields, () => 0.5));
+    }
+    results.push({
+      reloads: await evaluate('reloads'), fresh: await evaluate('fresh'),
+      fallback: await evaluate('fallback'), raw, numericBytes: model.numericBytes, modelBytes: weights.length,
+    });
   }
-  console.log(JSON.stringify({
-    baseline, visits, roundsPerVisit, nearWindow, before, reloads: evaluateModel(true),
-    fresh: evaluateModel(false), fallback, raw, baselineWasmLinearBytes: memoryBytes,
-    newModelNumericBytes: model.numericBytes,
-  }, null, 2));
+  return {
+    baseline, visits, roundsPerVisit, nearWindow,
+    teacher: { rows: teacherRows.length, unique: new Set(teacherRows.map(row => JSON.stringify(row))).size },
+    before: results[0], after: results[1],
+  };
 }
 
-const common = ['index.html', 'style.css', 'game.mjs', 'quiz.mjs', 'content.mjs'];
+const common = ['index.html', 'style.css', 'game.mjs', 'quiz.mjs', 'content.mjs',
+  'session.mjs', 'model-worker.mjs', 'model.mjs', 'generate.mjs', 'verify.mjs'];
 async function transfer(directory, files) {
   const buffers = await Promise.all(files.map(file => readFile(join(directory, project, file))));
   return {
@@ -163,11 +190,13 @@ async function compareBrowser(directory) {
     for (const source of [directory, root]) servers.push(await previewServer(source));
     const measurements = servers.map(() => ({
       startup: [], firstAdvance: [], warmAdvance: [], firstWorker: [], warmWorker: [],
-      workerDecode: [], mainHeap: [], fallbacks: 0,
+      workerDecode: [], mainHeap: [], rounds: 0, fallbacks: 0,
     }));
     for (let visit = 0; visit < contextsPerVersion; visit++) {
       for (const index of visit % 2 ? [1, 0] : [0, 1]) {
-        const context = await browser.newContext({ viewport: { width: 390, height: 740 }, isMobile: true, hasTouch: true });
+        const context = await browser.newContext({
+          viewport: { width: 390, height: 740 }, isMobile: true, hasTouch: true, locale: 'ja-JP',
+        });
         try {
           const page = await context.newPage();
           const cdp = await context.newCDPSession(page);
@@ -178,15 +207,16 @@ async function compareBrowser(directory) {
             const times = window.quizTimes = [], workers = window.quizWorkers = [];
             const RealWorker = Worker;
             window.Worker = class extends RealWorker {
-              constructor(...args) {
-                super(...args);
-                let started;
-                this.addEventListener('message', ({ data }) => {
-                  if (!data.ready) workers.push([performance.now() - started, data.ms]);
-                });
-                this.clock = () => { started = performance.now(); };
+              postMessage(...args) {
+                const started = performance.now();
+                const done = ({ data }) => {
+                  if (data.ready) return;
+                  workers.push([performance.now() - started, data.ms]);
+                  this.removeEventListener('message', done);
+                };
+                this.addEventListener('message', done);
+                super.postMessage(...args);
               }
-              postMessage(...args) { this.clock(); super.postMessage(...args); }
             };
             document.addEventListener('click', event => {
               if (event.target.id === 'next') clicked = performance.now();
@@ -214,6 +244,7 @@ async function compareBrowser(directory) {
           data.startup.push(startup);
           data.firstAdvance.push(firstAdvance);
           data.warmAdvance.push(...warm);
+          data.rounds += times.length;
           data.fallbacks += times.filter(row => row.fallback).length;
           if (workers.length) data.firstWorker.push(workers[0][0]);
           data.warmWorker.push(...workers.slice(1).map(row => row[0]));
@@ -227,21 +258,17 @@ async function compareBrowser(directory) {
     }
     const timing = data => Object.fromEntries(Object.entries(data).map(([name, values]) =>
       [name, Array.isArray(values) ? summary(values) : values]));
-    console.log(JSON.stringify({
+    return {
       browser: browser.version(), host: cpus()[0].model, node: process.version, contextsPerVersion,
       before: {
-        startupTransfer: await transfer(directory, [...common, 'model.mjs']),
-        laterTransfer: await transfer(directory, ['model-worker.mjs', 'quiz-model-v2.wasm']),
+        startupTransfer: await transfer(directory, [...common, 'quiz-gru-v1.bin']),
         ...timing(measurements[0]),
       },
       after: {
-        startupTransfer: await transfer(root, [
-          ...common, 'session.mjs', 'model-worker.mjs', 'model.mjs', 'generate.mjs', 'verify.mjs', 'quiz-gru-v1.bin',
-        ]),
-        laterTransfer: { raw: 0, gzip: 0 },
+        startupTransfer: await transfer(root, [...common, 'challenges.mjs', 'quiz-gru-v2.bin']),
         ...timing(measurements[1]),
       },
-    }, null, 2));
+    };
   } finally {
     await browser.close();
     await Promise.all(servers.map(server => server.close()));
@@ -251,8 +278,9 @@ async function compareBrowser(directory) {
 const directory = await mkdtemp(join(tmpdir(), 'kids-quiz-baseline-'));
 try {
   await unpackBaseline(directory);
-  await compareContent(directory);
-  if (process.argv.includes('--browser')) await compareBrowser(directory);
+  const content = await compareContent(directory);
+  const browser = process.argv.includes('--browser') ? await compareBrowser(directory) : undefined;
+  console.log(JSON.stringify({ content, browser }, null, 2));
 } finally {
   await rm(directory, { recursive: true, force: true });
 }

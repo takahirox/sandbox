@@ -1,3 +1,5 @@
+import { canonicalTarget, modelNearWindow } from './content.mjs';
+
 // Keep only recent content identifiers on the device. A request concerns one
 // round and the worker lives at most as long as the active page.
 export const modelHistoryKey = 'kids-ai-quiz:model-history:v1';
@@ -66,7 +68,8 @@ export function modelSession({ random = Math.random, storage, timeout = 1500 } =
             } else {
               const item = data?.item;
               // A child may have already played this target in fallback while retrying.
-              const repeatedWhileRecovering = recovering && item && recent.at(-1)?.key === item.key;
+              const repeatedWhileRecovering = recovering && item && recent.slice(-modelNearWindow).some(row =>
+                canonicalTarget(row.key) === canonicalTarget(item.key));
               recovering = false;
               pending.finish(repeatedWhileRecovering ? null : item ?? null);
             }
@@ -98,8 +101,11 @@ export function modelSession({ random = Math.random, storage, timeout = 1500 } =
       }
     },
     remember({ key, group, topic }) {
-      const previous = recent.findIndex(item => item.key === key);
-      if (previous !== -1) recent.splice(previous, 1);
+      // Merge equivalent IDs from old visits as they are played.
+      key = canonicalTarget(key);
+      for (let i = recent.length - 1; i >= 0; i--) {
+        if (canonicalTarget(recent[i].key) === key) recent.splice(i, 1);
+      }
       recent.push({ key, group, topic });
       if (recent.length > limit) recent.shift();
       try {

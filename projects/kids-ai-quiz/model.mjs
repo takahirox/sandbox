@@ -1,6 +1,6 @@
 // A single autoregressive GRU layer, exported from torch.nn.GRU in r/z/n
 // order. Expand int8 rows once for fast scalar CPU inference in a worker.
-export const modelURL = new URL('./quiz-gru-v1.bin', import.meta.url);
+export const modelURL = new URL('./quiz-gru-v2.bin', import.meta.url);
 export const modelByteLimit = 256 * 1024;
 const tokenLimit = 56;
 
@@ -76,33 +76,36 @@ export function loadModel(buffer) {
     project(logits, outputWeights, outputBias, state, 0, hidden);
   }
 
-  function sample(random) {
+  function sample(random, allowed) {
     let max = -Infinity;
-    for (let i = 2; i < logits.length; i++) max = Math.max(max, logits[i]);
+    for (const i of allowed) max = Math.max(max, logits[i]);
     let total = 0;
-    for (let i = 2; i < logits.length; i++) {
+    for (const i of allowed) {
       // Temperature 0.85, dropping tokens below 3% of the most probable token.
       const weight = Math.exp((logits[i] - max) / 0.85);
       total += logits[i] = weight >= 0.03 ? weight : 0;
     }
     let target = random() * total;
-    for (let i = 2; i < logits.length; i++) {
+    for (const i of allowed) {
       target -= logits[i];
       if (target < 0) return i;
     }
     return 2;
   }
 
+  const allTokens = Array.from({ length: vocab.length - 2 }, (_, i) => i + 2);
+  const ids = new Map(vocab.map((word, i) => [word, i]));
   return {
     numericBytes,
-    generate(random) {
+    generate(random, topics) {
+      const first = topics?.map(topic => ids.get(topic)).filter(id => id !== undefined);
       state.fill(0);
       let token = 1;
       let words = [];
       const fields = [];
       for (let i = 0; i < tokenLimit; i++) {
         step(token);
-        token = sample(random);
+        token = sample(random, i === 0 && first?.length ? first : allTokens);
         if (token === 2) return [...fields, words.join(' ')];
         if (token === 3) {
           fields.push(words.join(' '));

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { relations } from '../projects/kids-ai-quiz/content.mjs';
 import { createSession, historyKey, historyLimit, makeRound, puzzles } from '../projects/kids-ai-quiz/quiz.mjs';
 import { memoryStorage, seeded, heldOut } from '../scripts/kids-ai-quiz/dataset.mjs';
-import { attempts, generateRound } from '../projects/kids-ai-quiz/generate.mjs';
+import { attempts, challengeFamilies, generateRound } from '../projects/kids-ai-quiz/generate.mjs';
 import { loadModel, modelURL } from '../projects/kids-ai-quiz/model.mjs';
 import { verifyRound } from '../projects/kids-ai-quiz/verify.mjs';
 
@@ -178,11 +178,12 @@ test('semantic validation rejects malformed, ambiguous and incorrect proposals',
   assert.equal(verifyRound([fact[0], fact[1], '<script>？', ...fact.slice(3)]), null);
 
   let count = 0;
-  const model = { generate: () => (++count === 1 ? [] : fact) };
+  const story = ['sharing', '-', 'おさらに りんごが 2こ。 3こ たすと、ぜんぶで なんこ？', '5', '4', '3'];
+  const model = { generate: () => (++count === 1 ? [] : story) };
   const recovered = generateRound(model, [], seeded(68));
   assert.equal(recovered.attempts, 2);
   assert.equal(recovered.invalid, 1);
-  assert.equal(recovered.item.key, 'legs:duck');
+  assert.equal(recovered.item.key, 'add:2:3');
   assert.deepEqual(generateRound(model, [recovered.item], seeded(68)), { item: null, attempts, invalid: 0 });
   assert.deepEqual(generateRound({ generate: () => [] }, [], seeded(68)), { item: null, attempts, invalid: attempts });
 });
@@ -238,12 +239,54 @@ test('excavator answers use text and the chestnut picture never represents an ac
   ]) assert.equal(verifyRound(row), null);
 });
 
+test('new reasoning tasks accept novel scenes and reject inconsistent clues and answers', () => {
+  const cases = [
+    [['sharing', '-', 'おさらに りんごが 2こ。 3こ ふやすと、ぜんぶで いくつ？', '5', '4', '2'], '5'],
+    [['remaining', '-', 'かごに ばななが 3こ。 3こ たべると、のこりは なんこ？', '0', '2', '3'], '0'],
+    [['ranking', 'ふね', 'かずの すくない じゅんに ならべると、まんなかは？', '4', '3', '7'], 'ふねが 4こ'],
+    [['neighbors', 'かさ はな ほし', 'はなの すぐ みぎは どれ？', '@3', '@2', '@1'], 'ほし'],
+    [['pattern', '1 abb りんご ほし ふね', 'おなじ ならびが つづくよ。はてなは なに？', '@2', '@1', '@3'], 'ほし'],
+    [['sorting', '-', 'ふたつは やさい。なかま はずれは？', 'りんご', 'きゃべつ', 'にんじん'], 'りんご'],
+    [['twoclues', '-', 'あおい さんかくは どれかな？', 'あおい さんかく', 'あかい さんかく', 'あおい まる'], 'あおい さんかく'],
+    [['effects', '-', 'こおりを あたたかい へやに おくと、どうなる？', 'みずに なる', 'もっと かたく なる', 'おおきく なる'], 'みずに なる'],
+  ];
+  for (const [row, answer] of cases) {
+    const item = verifyRound(row, seeded(70));
+    assert.equal(item?.choices[item.correct].label, answer, row[0]);
+    assert.equal(verifyRound([...row.slice(0, 3), row[4], row[3], row[5]]), null, row[0]);
+    assert.equal(verifyRound([...row.slice(0, 5), row[4]]), null, row[0]);
+  }
+  const alter = (index, field, value) => verifyRound(cases[index][0].map((part, i) => i === field ? value : part));
+  assert.equal(alter(1, 5, '9'), null, 'implausibly distant number');
+  assert.equal(alter(1, 2, 'かごに ばななが 2こ。 3こ たべると、のこりは なんこ？'), null);
+  assert.equal(alter(3, 1, 'ふね ほし はな'), null, 'no object immediately right of the anchor');
+  assert.equal(alter(4, 1, '1 abb りんご りんご ほし'), null, 'options with identical pictures');
+  assert.equal(alter(4, 1, '6 abb りんご ほし ふね'), null, 'gap outside scene');
+  assert.equal(alter(5, 5, 'ばなな'), null, 'two objects outside the requested category');
+  assert.equal(alter(6, 5, 'あかい まる'), null, 'a distractor that matches neither clue');
+  assert.equal(alter(7, 5, 'とける'), null, 'a second defensible choice');
+  assert.deepEqual(verifyRound(cases[4][0]).clue.icons, ['🍎', '？', '⭐', '🍎', '⭐', '⭐']);
+});
+
+test('recent reasoning families outrank simple changes in quantities and persist across comparison IDs', () => {
+  const older = { key: 'compare:0:2:3:5', topic: 'comparing' };
+  const oldQuantities = ['ranking', 'ふね', 'かずの すくない じゅんに ならべると、まんなかは？', '3', '2', '5'];
+  const newQuantities = ['ranking', 'りんご', oldQuantities[2], '4', '2', '5'];
+  const otherFamily = ['twoclues', '-', 'あおい さんかくは どれ？', 'あおい さんかく', 'あかい さんかく', 'あおい まる'];
+  assert.equal(generateRound({ generate: () => oldQuantities }, [older], seeded(70)).item, null);
+  const proposals = [oldQuantities, newQuantities, otherFamily];
+  const { item, attempts: needed } = generateRound({ generate: () => proposals.shift() }, [older], seeded(70));
+  assert.equal(needed, 3);
+  assert.equal(item.key, 'two:blue:さんかく');
+});
+
 test('the shipped weights generate varied verified questions including held-out problem instances', async () => {
   assert.throws(() => loadModel(new ArrayBuffer(12)), /Unrecognized/);
   const model = loadModel((await readFile(modelURL)).buffer);
   assert.deepEqual(model.generate(seeded(68)), model.generate(seeded(68)));
   const recent = [], keys = new Set(), topicsSeen = new Set();
   let unseenTeacherInstance = false;
+  const challengeTopics = new Set();
   for (let i = 0; i < 288; i++) {
     const { item } = generateRound(model, recent, seeded(68 + 997 * i));
     assert.ok(item, 'exhausted attempts at round ' + i);
@@ -254,10 +297,12 @@ test('the shipped weights generate varied verified questions including held-out 
     assert.ok(!recent.slice(-6).some(previous => previous.key === item.key));
     keys.add(item.key);
     topicsSeen.add(item.topic);
+    if (Object.hasOwn(challengeFamilies, item.topic)) challengeTopics.add(item.topic);
     unseenTeacherInstance ||= heldOut(item.key);
     recent.push(item);
   }
   assert.ok(keys.size >= 180);
   assert.ok(topicsSeen.size >= 11);
   assert.ok(unseenTeacherInstance);
+  assert.deepEqual(challengeTopics, new Set(Object.keys(challengeFamilies)));
 });

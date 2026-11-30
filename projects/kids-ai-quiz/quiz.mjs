@@ -1,15 +1,10 @@
-import { relations } from './content.mjs';
+import { canonicalTarget, relations } from './content.mjs';
 
 export const historyKey = 'kids-ai-quiz:questions:v1';
 export const historyLimit = 256;
 export const nearWindow = 12;
 const counters = [['🍎', 'りんご'], ['🍓', 'いちご'], ['⭐', 'ほし'], ['🐟', 'さかな']];
 const numbers = Array.from({ length: 10 }, (_, value) => ({ label: String(value), value, kind: 'number' }));
-
-export function canonicalTarget(key) {
-  // The model records a comparison direction. Both directions use the same stimulus.
-  return key.replace(/^compare:[01]:(\d+:\d+:\d+)$/, 'compare:$1');
-}
 
 function relationPuzzles() {
   return relations.flatMap(([topic, family, wording, picture, groups]) => {
