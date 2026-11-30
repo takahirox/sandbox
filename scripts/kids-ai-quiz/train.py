@@ -11,7 +11,7 @@ from torch.nn import functional as F
 
 
 HERE = Path(__file__).resolve().parent
-ASSET = HERE.parents[1] / "projects" / "kids-ai-quiz" / "quiz-gru-v1.bin"
+ASSET = HERE.parents[1] / "projects" / "kids-ai-quiz" / "quiz-gru-v2.bin"
 SPECIAL = ["<pad>", "<start>", "<end>", "\n"]
 EMBEDDING = 48
 HIDDEN = 96
@@ -60,13 +60,13 @@ def export(model, vocab, path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--steps", type=int, default=3200)
+    parser.add_argument("--steps", type=int, default=5200)
     parser.add_argument("--device", choices=["cpu", "mps"], default="cpu")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--output", type=Path, default=ASSET)
     args = parser.parse_args()
 
-    torch.manual_seed(68)
+    torch.manual_seed(70)
     torch.set_num_threads(args.threads)
     rows = json.loads(subprocess.check_output(["node", str(HERE / "dataset.mjs")]))
     vocab, encoded = encode(rows)
