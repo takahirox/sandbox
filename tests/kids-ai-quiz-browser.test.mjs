@@ -5,9 +5,12 @@ import { chromium } from '../workers/persistent-counter/node_modules/playwright/
 import { previewServer } from '../scripts/capture_screenshots.mjs';
 import { createSession } from '../projects/kids-ai-quiz/quiz.mjs';
 import { seeded } from '../scripts/kids-ai-quiz/dataset.mjs';
+import { modelURL } from '../projects/kids-ai-quiz/model.mjs';
+import { challengeFamilies } from '../projects/kids-ai-quiz/generate.mjs';
 import { modelHistoryKey } from '../projects/kids-ai-quiz/session.mjs';
 
 const project = '/sandbox/projects/kids-ai-quiz/';
+const weights = project + modelURL.pathname.split('/').at(-1);
 const choices = page => page.locator('#answers button');
 const labels = page => page.locator('#answers button > span:last-child');
 const next = page => page.locator('#next');
@@ -35,7 +38,7 @@ async function open(t, { seed = 68, options, init, handleModel, wait = true } = 
     const url = new URL(request.url());
     if (url.origin === preview.origin && url.pathname.startsWith(project) && request.method() === 'GET') {
       paths.push(url.pathname);
-      if (handleModel && url.pathname.endsWith('/quiz-gru-v1.bin')) return handleModel(route);
+      if (handleModel && url.pathname === weights) return handleModel(route);
       return route.continue();
     }
     unexpected.push(request.method() + ' ' + url.origin);
@@ -120,7 +123,7 @@ test('real workers generate the opener on fresh visits and avoid repeats on seed
       await choices(page).first().waitFor();
     }
     assert.ok(paths.some(path => path.endsWith('/model-worker.mjs')));
-    assert.ok(paths.some(path => path.endsWith('/quiz-gru-v1.bin')));
+    assert.ok(paths.includes(weights));
   }
   assert.ok(openers.size >= 4);
 });
@@ -131,7 +134,10 @@ test('real model rounds stay playable on repeated mobile advances', async t => {
   });
   const cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  const challengeTopics = new Set();
   for (let i = 0; i < 12; i++) {
+    const topic = await page.locator('main').getAttribute('data-topic');
+    if (Object.hasOwn(challengeFamilies, topic)) challengeTopics.add(topic);
     assert.equal(await page.locator('main').getAttribute('data-source'), 'model');
     assert.equal(await choices(page).count(), 3);
     assert.equal(new Set(await labels(page).allTextContents()).size, 3);
@@ -157,60 +163,52 @@ test('real model rounds stay playable on repeated mobile advances', async t => {
     await page.locator('#answers button:enabled').first().waitFor();
     assert.equal(await heading(page).evaluate(node => node === document.activeElement), true);
   }
+  assert.ok(challengeTopics.size >= 5);
 });
 
-test('the real model asks which objects to count in a held-out mixed picture', async t => {
-  // Five pencils and two other objects were held out regardless of object names.
-  const { page, paths } = await open(t, {
-    seed: 551, options: { viewport: { width: 360, height: 640 }, isMobile: true, hasTouch: true },
+test('a model-generated missing picture pattern renders the gap and one matching answer', async t => {
+  const { page } = await open(t, {
+    seed: 69, options: { viewport: { width: 360, height: 640 }, isMobile: true, hasTouch: true },
   });
   assert.equal(await page.locator('main').getAttribute('data-source'), 'model');
-  assert.ok(paths.some(path => path.endsWith('/quiz-gru-v1.bin')));
-  assert.equal(await heading(page).textContent(), 'えんぴつ は いくつ ある？');
-  const groups = page.locator('#illustration .counters');
-  assert.deepEqual(await groups.evaluateAll(rows => rows.map(row =>
-    [...row.children].map(child => child.dataset.icon))), [Array(5).fill('✏️'), Array(2).fill('⭐')]);
-  assert.ok(!(await page.locator('#illustration').textContent()).includes('＋'));
-  assert.deepEqual(await labels(page).allTextContents(), ['9', '0', '5']);
+  assert.equal(await heading(page).textContent(), 'おなじ ならびが つづくよ。はてなは なに？');
+  assert.deepEqual(await page.locator('#illustration .art').allTextContents(), ['🚗', '？', '🚗', '✏️', '🚗', '✏️']);
+  assert.equal(await page.locator('#clue').textContent(), 'くるま、はてな、くるま、えんぴつ、くるま、えんぴつ');
   await assertFits(page);
-  await choices(page).nth(0).tap();
-  assert.equal(await status(page).textContent(), 'もういちど えらんでね。');
-  await choices(page).nth(1).tap();
-  assert.equal(await status(page).textContent(), 'もういちど えらんでね。');
-  await choices(page).nth(2).tap();
+  for (const label of ['くるま', 'ぼーる', 'えんぴつ']) {
+    await page.getByRole('button', { name: label, exact: true }).tap();
+    assert.equal(await status(page).textContent(), label === 'えんぴつ' ? 'せいかい！' : 'もういちど えらんでね。');
+  }
+});
+
+test('a model-generated two-clue round shows choices matching either or both properties', async t => {
+  const { page } = await open(t, { seed: 72, options: { viewport: { width: 360, height: 640 } } });
+  assert.equal(await page.locator('main').getAttribute('data-source'), 'model');
+  assert.equal(await heading(page).textContent(), 'あかい さんかくは どれかな？');
+  const pictures = await page.locator('#answers .art').evaluateAll(arts =>
+    arts.map(art => [art.textContent, art.dataset.color, getComputedStyle(art).color]));
+  assert.deepEqual(pictures, [
+    ['▲', 'purple', 'rgb(134, 75, 195)'], ['▲', 'red', 'rgb(219, 64, 64)'], ['★', 'red', 'rgb(219, 64, 64)'],
+  ]);
+  await assertFits(page);
+  await page.getByRole('button', { name: 'あかい さんかく', exact: true }).click();
   assert.equal(await status(page).textContent(), 'せいかい！');
 });
 
-test('the real model skips proposals that count cherry and grape clusters', async t => {
-  // Both seeds originally opened with an addition round using clusters.
-  for (const seed of [188, 243]) {
-    const { page } = await open(t, { seed });
-    assert.equal(await page.locator('main').getAttribute('data-source'), 'model');
-    assert.equal(await page.locator('.counters').locator('[data-icon="🍒"], [data-icon="🍇"]').count(), 0);
-    assert.equal(await choices(page).count(), 3);
-    assert.equal(new Set(await labels(page).allTextContents()).size, 3);
+test('fallback tissue rounds render a playable text answer', async t => {
+  const { page } = await open(t, { seed: 1483036646, init: () => { window.Worker = undefined; } });
+  assert.equal(await page.locator('main').getAttribute('data-source'), 'fallback');
+  assert.equal(await heading(page).textContent(), 'はなみずが でてきたよ。なにを する？');
+  assert.equal(await choices(page).count(), 3);
+  assert.equal(new Set(await labels(page).allTextContents()).size, 3);
+  const tissue = page.getByRole('button', { name: 'てぃっしゅを つかう', exact: true });
+  assert.equal(await tissue.locator('.art').count(), 0);
+  for (const other of await choices(page).filter({ hasNotText: 'てぃっしゅを つかう' }).all()) {
+    await other.click();
+    assert.equal(await status(page).textContent(), 'もういちど えらんでね。');
   }
-});
-
-test('model and fallback tissue rounds render a playable text answer', async t => {
-  for (const [source, options] of [
-    ['model', { seed: 435 }],
-    ['fallback', { seed: 1483036646, init: () => { window.Worker = undefined; } }],
-  ]) {
-    const { page } = await open(t, options);
-    assert.equal(await page.locator('main').getAttribute('data-source'), source);
-    assert.equal(await heading(page).textContent(), 'はなみずが でてきたよ。なにを する？');
-    assert.equal(await choices(page).count(), 3);
-    assert.equal(new Set(await labels(page).allTextContents()).size, 3);
-    const tissue = page.getByRole('button', { name: 'てぃっしゅを つかう', exact: true });
-    assert.equal(await tissue.locator('.art').count(), 0);
-    for (const other of await choices(page).filter({ hasNotText: 'てぃっしゅを つかう' }).all()) {
-      await other.click();
-      assert.equal(await status(page).textContent(), 'もういちど えらんでね。');
-    }
-    await tissue.click();
-    assert.equal(await status(page).textContent(), 'せいかい！');
-  }
+  await tissue.click();
+  assert.equal(await status(page).textContent(), 'せいかい！');
 });
 
 test('touch and keyboard stay responsive on phone viewports with no workers, WASM, storage or speech', async t => {

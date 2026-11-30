@@ -195,7 +195,7 @@ h1:focus { outline: none; }
 }
 
 .art[data-number] { color: #4f348c; font-variant-numeric: tabular-nums; }
-.art.shape { color: #5e3da0; }
+.art.shape { color: var(--paint, #5e3da0); }
 .art[data-icon="◆"] { scale: .65 1; }
 .art[data-icon="oval"] { width: .85em; height: .52em; background: #5e3da0; border-radius: 50%; }
 .swatch {
@@ -206,12 +206,12 @@ h1:focus { outline: none; }
   background: var(--paint);
   box-shadow: inset 0 -4px #0002, inset 0 4px #fff5;
 }
-[data-icon="red"] { --paint: #db4040; }
-[data-icon="blue"] { --paint: #2c69db; }
+:is([data-icon="red"], [data-color="red"]) { --paint: #db4040; }
+:is([data-icon="blue"], [data-color="blue"]) { --paint: #2c69db; }
 [data-icon="yellow"] { --paint: #ffdf39; }
-[data-icon="green"] { --paint: #499440; }
-[data-icon="purple"] { --paint: #864bc3; }
-[data-icon="orange"] { --paint: #f38236; }
+:is([data-icon="green"], [data-color="green"]) { --paint: #499440; }
+:is([data-icon="purple"], [data-color="purple"]) { --paint: #864bc3; }
+:is([data-icon="orange"], [data-color="orange"]) { --paint: #f38236; }
 [data-icon="pink"] { --paint: #f483b5; }
 
 .controls {
@@ -272,16 +272,23 @@ h1:focus { outline: none; }
   .answer[data-result="correct"] .art { animation: none; }
 }
 
-[data-topic="positions"] .illustration, [data-topic="sequence"] .illustration {
+:is([data-topic="positions"], [data-topic="neighbors"], [data-topic="sequence"], [data-topic="pattern"]) .illustration {
   width: 180px;
   grid-auto-flow: column;
   align-items: center;
   gap: 6px;
 }
-:is([data-topic="positions"], [data-topic="sequence"]) .illustration > .art {
+:is([data-topic="positions"], [data-topic="neighbors"], [data-topic="sequence"], [data-topic="pattern"]) .illustration > .art {
   font-size: clamp(1.6rem, 5vw, 2.3rem);
 }
 
 @media (max-height: 450px) and (min-width: 560px) {
-  :is([data-topic="positions"], [data-topic="sequence"]) .illustration { flex-basis: 180px; }
+  :is([data-topic="positions"], [data-topic="neighbors"], [data-topic="sequence"], [data-topic="pattern"]) .illustration { flex-basis: 180px; }
+}
+
+[data-topic="pattern"] .illustration { width: 100%; grid-template-columns: repeat(6, auto); }
+[data-topic="pattern"] .illustration::before, [data-topic="pattern"] .illustration::after { display: none; }
+
+@media (max-height: 450px) and (min-width: 560px) {
+  [data-topic="pattern"] .illustration { flex-basis: auto; width: auto; }
 }

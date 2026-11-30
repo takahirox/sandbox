@@ -172,3 +172,11 @@ export const modelRelations = [
     ['rotor', 'へりこぷたー', '🚁', 'うえで ぐるぐる まわる はね'],
   ])],
 ];
+
+export const modelNearWindow = 6;
+
+export function canonicalTarget(key) {
+  // Merge older comparison IDs and inverse prompts for the same instrument sound.
+  return key.replace(/^compare:[01]:(\d+:\d+:\d+)$/, 'compare:$1')
+    .replace(/^effect:(bell|drum|whistle)$/, 'sound:$1');
+}

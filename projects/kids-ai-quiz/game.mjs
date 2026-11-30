@@ -50,10 +50,11 @@ async function showRound(focus) {
   if (!retryInProgress) prepared = model.generate();
 }
 
-function art({ icon, kind, label }) {
+function art({ icon, kind, label, color }) {
   const node = document.createElement('span');
   node.className = 'art';
   if (icon) node.dataset.icon = icon;
+  if (color) node.dataset.color = color;
   node.setAttribute('aria-hidden', 'true');
   if (kind === 'swatch') node.classList.add('swatch');
   else if (kind === 'shape') {
