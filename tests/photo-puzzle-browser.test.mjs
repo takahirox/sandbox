@@ -91,12 +91,14 @@ async function assertFit(page, ratio) {
   const box = await board(page).boundingBox();
   assert.ok(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width
     && box.y + box.height <= viewport.height, JSON.stringify({ box, viewport }));
-  assert.ok(Math.abs(box.width / box.height - ratio) < .002, 'Board preserves image aspect ratio');
+  if (ratio !== undefined) {
+    assert.ok(Math.abs(box.width / box.height - ratio) < .002, 'Board preserves image aspect ratio');
+  }
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width);
   assert.equal(await cells(page).count(), 9);
   for (const button of await page.locator('header button, .cell').all()) {
     const target = await button.boundingBox();
-    assert.ok(target.width >= 44 && target.height >= 44);
+    assert.ok(target.width >= 44 && target.height >= 44, JSON.stringify(target));
   }
 }
 
@@ -154,15 +156,15 @@ async function solve(page) {
   assert.equal(await page.getByText('Solved!', { exact: true }).isVisible(), true);
 }
 
-async function assertColors(page, layout) {
-  const actual = await picture(page).evaluate(canvas => {
+async function assertColors(page, layout, region = { top: 0, height: 1 }) {
+  const actual = await picture(page).evaluate((canvas, { top, height }) => {
     const context = canvas.getContext('2d');
     return Array.from({ length: 9 }, (_, index) => {
       const x = Math.floor(canvas.width * (index % 3 + .5) / 3);
-      const y = Math.floor(canvas.height * (Math.floor(index / 3) + .5) / 3);
+      const y = Math.floor(canvas.height * (top + height * (Math.floor(index / 3) + .5) / 3));
       return Array.from(context.getImageData(x, y, 1, 1).data).slice(0, 3);
     });
-  });
+  }, region);
   const expected = layout.map(index => palette[index]);
   assert.ok(actual.every((color, i) => color.every((value, channel) =>
     Math.abs(value - expected[i][channel]) < 9)), JSON.stringify({ actual, expected }));
@@ -327,6 +329,57 @@ test('mobile native capture and file selection reconstruct EXIF portrait and lan
   await page.reload();
   await board(page).waitFor();
   await assertFit(page, 900 / 720);
+});
+
+test('mobile panorama keeps nine touch targets and reconstructs the full photo at its original aspect ratio', async t => {
+  const { page, context } = await open(t, { options: { ...mobile, viewport: { width: 390, height: 740 } } });
+  await chooseFile(page, choose(page), await fixture(page, 6000, 1000, 'jpeg'));
+  assert.equal(await page.getByRole('alert').textContent(), '');
+  await assertFit(page);
+  const original = await order(page);
+  assert.notDeepEqual(original, identity);
+  await assertColors(page, original);
+
+  const cdp = await context.newCDPSession(page);
+  const first = await cells(page).first().boundingBox();
+  const last = await cells(page).last().boundingBox();
+  const start = { x: Math.round(first.x + first.width / 2), y: Math.ceil(first.y + 4) };
+  const end = { x: Math.round(last.x + last.width / 2), y: Math.floor(last.y + last.height - 4) };
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [end] });
+  const ghost = await page.locator('#drag-preview').boundingBox();
+  assert.ok(ghost && Math.abs(ghost.width - 6 * ghost.height) < 1);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  assert.deepEqual(await order(page), withSwap(original, 0, 8));
+
+  await page.touchscreen.tap(start.x, start.y);
+  await page.touchscreen.tap(end.x, end.y);
+  assert.deepEqual(await order(page), original);
+
+  await solve(page);
+  const { top, bottom, width, height, boardHeight } = await picture(page).evaluate(canvas => {
+    const { width, height } = canvas.getBoundingClientRect();
+    const context = canvas.getContext('2d');
+    const column = context.getImageData(Math.floor(canvas.width / 2), 0, 1, canvas.height).data;
+    const rows = Array.from({ length: canvas.height }, (_, row) => row).filter(row => column[row * 4 + 3] > 0);
+    return {
+      top: rows[0] * height / canvas.height,
+      bottom: (rows.at(-1) + 1) * height / canvas.height,
+      width, height, boardHeight: canvas.parentElement.getBoundingClientRect().height,
+    };
+  });
+  assert.ok(Math.abs(width - 6 * (bottom - top)) < 3, 'The completed photo retains its 6:1 aspect ratio');
+  assert.ok(Math.abs((height - bottom) - top) < 1, 'The completed photo is vertically centered');
+  assert.ok(bottom - top < boardHeight, 'The solved photo fits inside the touch grid');
+  await assertColors(page, identity, { top: top / height, height: (bottom - top) / height });
+
+  await page.setViewportSize({ width: 1024, height: 740 });
+  await assertFit(page, 6);
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector('#picture');
+    return canvas.getContext('2d').getImageData(0, 0, 1, 1).data[3] === 255;
+  });
+  await assertColors(page, identity);
 });
 
 test('invalid and oversized files preserve the board, and large valid images use a bounded canvas', async t => {
