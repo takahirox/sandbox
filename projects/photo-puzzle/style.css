@@ -102,8 +102,12 @@ button:focus-visible {
 }
 
 .board {
+  --min-board-size: 132px;
   position: relative;
-  width: min(100%, calc(var(--board-height) * var(--ratio)));
+  width: min(100%, max(var(--min-board-size), calc(var(--board-height) * var(--ratio))));
+  min-width: 0;
+  min-height: var(--min-board-size);
+  max-height: var(--board-height);
   aspect-ratio: var(--ratio);
   border-radius: .75rem;
   background: #dedfd3;

@@ -45,18 +45,49 @@ function drawPiece(context, piece, x, y, width, height) {
     sourceWidth, sourceHeight, x, y, width, height);
 }
 
+function fitPhoto(width, height) {
+  return {
+    width: Math.min(width, height * photo.ratio),
+    height: Math.min(height, width / photo.ratio),
+  };
+}
+
+function renderPicture(solved) {
+  const { width, height } = board.getBoundingClientRect();
+  const fit = fitPhoto(width, height);
+  // Ignore subpixel layout rounding so regular photos still fill their tiles edge to edge.
+  const fillX = width - fit.width < .5 ? 1 : fit.width / width;
+  const fillY = height - fit.height < .5 ? 1 : fit.height / height;
+  const maxEdge = Math.max(photo.canvas.width, photo.canvas.height);
+  // Make room for padding without exceeding the photo's longest edge, rounded to whole tiles.
+  const canvasWidth = Math.ceil(Math.min(maxEdge, photo.canvas.width / fillX) / SIDE) * SIDE;
+  const canvasHeight = Math.ceil(Math.min(maxEdge, photo.canvas.height / fillY) / SIDE) * SIDE;
+  if (picture.width !== canvasWidth) picture.width = canvasWidth;
+  if (picture.height !== canvasHeight) picture.height = canvasHeight;
+
+  pictureContext.clearRect(0, 0, picture.width, picture.height);
+  const imageWidth = picture.width * fillX;
+  const imageHeight = picture.height * fillY;
+  const insetX = (picture.width - imageWidth) / 2;
+  const insetY = (picture.height - imageHeight) / 2;
+  if (solved) {
+    pictureContext.drawImage(photo.canvas, insetX, insetY, imageWidth, imageHeight);
+  } else {
+    order.forEach((piece, index) => drawPiece(pictureContext, piece,
+      (index % SIDE * picture.width + insetX) / SIDE,
+      (Math.floor(index / SIDE) * picture.height + insetY) / SIDE,
+      imageWidth / SIDE, imageHeight / SIDE));
+  }
+}
+
+new ResizeObserver(() => {
+  if (order && !board.hidden) renderPicture(isSolved(order));
+}).observe(board);
+
 function render() {
   const solved = isSolved(order);
   board.classList.toggle('solved', solved);
-  pictureContext.clearRect(0, 0, picture.width, picture.height);
-  if (solved) {
-    pictureContext.drawImage(photo.canvas, 0, 0, picture.width, picture.height);
-  } else {
-    const width = picture.width / SIDE;
-    const height = picture.height / SIDE;
-    order.forEach((piece, index) => drawPiece(pictureContext, piece,
-      index % SIDE * width, Math.floor(index / SIDE) * height, width, height));
-  }
+  renderPicture(solved);
   buttons.forEach((button, index) => {
     const row = Math.floor(index / SIDE) + 1;
     const column = index % SIDE + 1;
@@ -88,12 +119,9 @@ function beginRound(nextOrder) {
 function installPhoto(nextPhoto) {
   if (photo) photo.canvas.width = 0;
   photo = nextPhoto;
-  // Whole-pixel tile boundaries avoid seams in the shuffled picture.
-  picture.width = Math.ceil(photo.canvas.width / SIDE) * SIDE;
-  picture.height = Math.ceil(photo.canvas.height / SIDE) * SIDE;
   board.style.setProperty('--ratio', photo.ratio);
-  beginRound(capture ? [4, 0, 6, 1, 8, 2, 7, 3, 5] : shuffledOrder());
   board.hidden = false;
+  beginRound(capture ? [4, 0, 6, 1, 8, 2, 7, 3, 5] : shuffledOrder());
   shuffle.disabled = false;
 }
 
@@ -274,7 +302,8 @@ function setupControls() {
   cells.addEventListener('pointerdown', event => {
     const button = event.target.closest('.cell');
     if (!button || gesture || !event.isPrimary || event.button !== 0 || isSolved(order)) return;
-    const { width, height } = button.getBoundingClientRect();
+    const bounds = button.getBoundingClientRect();
+    const { width, height } = fitPhoto(bounds.width, bounds.height);
     gesture = {
       id: event.pointerId, from: Number(button.dataset.position), x: event.clientX, y: event.clientY,
       width, height, target: -1, dragging: false,
