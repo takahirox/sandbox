@@ -58,7 +58,7 @@ test('normal build discovers real covers, isolates network access, and renders a
   assert.ok(!stderr.includes('private-token-do-not-log'));
   const output = resolve(root, '_site');
   const report = JSON.parse(await readFile(resolve(output, 'capture-report.json'), 'utf8'));
-  const valid = ['ai-livestream', 'bingo', 'happy-cat', 'kids-ai-quiz', 'learn-the-clock', 'pokemon-coin-flip', 'persistent-counter', 'rock-paper-scissors', 'p2p-pong', 'walk-to-hospital', 'new-demo', 'odd & "日本語"', '__proto__', 'network-probe'];
+  const valid = ['ai-livestream', 'bingo', 'happy-cat', 'kids-ai-quiz', 'learn-the-clock', 'photo-puzzle', 'pokemon-coin-flip', 'persistent-counter', 'rock-paper-scissors', 'p2p-pong', 'walk-to-hospital', 'new-demo', 'odd & "日本語"', '__proto__', 'network-probe'];
   for (const name of valid) {
     assert.equal(report[name].status, 'ok', `${name}: ${JSON.stringify(report[name])}`);
     const image = await readFile(resolve(output, 'covers', coverName(name)));
@@ -69,6 +69,7 @@ test('normal build discovers real covers, isolates network access, and renders a
   assert.equal(report['ai-livestream'].blockedWebSockets, 0);
   assert.deepEqual(report['learn-the-clock'], { status: 'ok', blockedRequests: 0, blockedWebSockets: 0 });
   assert.deepEqual(report['kids-ai-quiz'], { status: 'ok', blockedRequests: 0, blockedWebSockets: 0 });
+  assert.deepEqual(report['photo-puzzle'], { status: 'ok', blockedRequests: 0, blockedWebSockets: 0 });
   assert.ok(report['network-probe'].blockedRequests >= 4);
   assert.equal(report['network-probe'].blockedWebSockets, 2);
   for (const name of ['broken-script', 'missing-asset', 'remote-asset']) {
@@ -77,6 +78,7 @@ test('normal build discovers real covers, isolates network access, and renders a
   }
   assert.deepEqual(hits, [], 'No request or WebSocket reaches the backend');
   const originalCat = await readFile(resolve(output, 'covers', coverName('happy-cat')));
+  const originalPuzzle = await readFile(resolve(output, 'covers', coverName('photo-puzzle')));
   for (const name of ['bingo', 'persistent-counter', 'rock-paper-scissors', 'p2p-pong']) {
     assert.equal(await readFile(resolve(output, 'projects', name, 'api-config.json'), 'utf8'), config, 'Published API config is preserved');
   }
@@ -143,5 +145,6 @@ test('normal build discovers real covers, isolates network access, and renders a
   assert.equal(updated['new-demo'], undefined);
   assert.ok(!(await readdir(resolve(output, 'covers'))).includes(coverName('new-demo')));
   assert.deepEqual(await readFile(resolve(output, 'covers', coverName('happy-cat'))), originalCat, 'Stable projects produce deterministic screenshots');
+  assert.deepEqual(await readFile(resolve(output, 'covers', coverName('photo-puzzle'))), originalPuzzle, 'The sample puzzle produces a deterministic cover');
   assert.deepEqual(hits, []);
 });
