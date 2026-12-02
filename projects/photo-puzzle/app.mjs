@@ -29,6 +29,7 @@ const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const confettiColors = ['#ffba20', '#f45272', '#725de9', '#25c9a3', '#49a9ff'];
 const swapDuration = 210;
 const motions = new Map();
+const paintedMotions = [];
 const highlights = new Map();
 
 let photo;
@@ -94,6 +95,7 @@ function renderPicture(now = performance.now()) {
   if (picture.height !== canvasHeight) picture.height = canvasHeight;
 
   pictureContext.clearRect(0, 0, picture.width, picture.height);
+  paintedMotions.length = 0;
   const imageWidth = picture.width * fillX;
   const imageHeight = picture.height * fillY;
   const insetX = (picture.width - imageWidth) / 2;
@@ -101,8 +103,16 @@ function renderPicture(now = performance.now()) {
   if (solved) {
     pictureContext.drawImage(photo.canvas, insetX, insetY, imageWidth, imageHeight);
   } else {
-    const paint = (piece, { x, y }) => drawPiece(pictureContext, piece,
-      (x * picture.width + insetX) / SIDE, (y * picture.height + insetY) / SIDE, imageWidth / SIDE, imageHeight / SIDE);
+    const tileWidth = imageWidth / SIDE;
+    const tileHeight = imageHeight / SIDE;
+    const paint = (piece, { x, y }) => {
+      const left = (x * picture.width + insetX) / SIDE;
+      const top = (y * picture.height + insetY) / SIDE;
+      drawPiece(pictureContext, piece, left, top, tileWidth, tileHeight);
+      if (motions.has(piece)) {
+        paintedMotions.push({ piece, left, top, right: left + tileWidth, bottom: top + tileHeight });
+      }
+    };
     const dragSource = gesture?.dragging ? gesture.from : -1;
     order.forEach((piece, index) => {
       if (index !== dragSource && !motions.has(piece)) paint(piece, cellPosition(index));
@@ -299,20 +309,36 @@ function cellAt(x, y) {
   return Number(document.elementFromPoint(x, y)?.closest('.cell')?.dataset.position ?? -1);
 }
 
+function dragSourceAt(clientX, clientY, index) {
+  if (paintedMotions.length === 0) return index;
+  const bounds = picture.getBoundingClientRect();
+  const x = (clientX - bounds.left) * picture.width / bounds.width;
+  const y = (clientY - bounds.top) * picture.height / bounds.height;
+  // Moving crops are painted above stationary ones. Match the topmost crop in the last frame.
+  const hit = paintedMotions.findLast(({ left, top, right, bottom }) =>
+    x >= left && x < right && y >= top && y < bottom);
+  if (hit) return order.indexOf(hit.piece);
+  return motions.has(order[index]) ? -1 : index;
+}
+
 function clearGesture() {
   if (!gesture) return;
-  const { id, from, target, dragging } = gesture;
+  const previous = gesture;
+  const { id, button, from, target, dragging } = previous;
   gesture = undefined;
-  buttons[from].classList.remove('drag-source');
+  if (dragging) buttons[from].classList.remove('drag-source');
   if (target !== -1) buttons[target].classList.remove('drop-target');
   ghost.hidden = true;
   ghost.width = ghost.height = 1;
-  if (buttons[from].hasPointerCapture(id)) buttons[from].releasePointerCapture(id);
-  return dragging;
+  if (button.hasPointerCapture(id)) button.releasePointerCapture(id);
+  return previous;
 }
 
 function cancelGesture() {
-  if (clearGesture()) renderPicture();
+  const drag = clearGesture();
+  if (!drag?.dragging) return;
+  renderPicture();
+  if (drag.correctOnCancel) highlight(drag.from);
 }
 
 function updateGesture(event) {
@@ -320,9 +346,15 @@ function updateGesture(event) {
   const { from, x, y, width, height } = gesture;
   if (!gesture.dragging) {
     if (Math.hypot(event.clientX - x, event.clientY - y) < 7) return;
+    if (from === -1) {
+      clearGesture();
+      return;
+    }
     gesture.dragging = true;
     select(-1);
-    motions.delete(order[from]);
+    const piece = order[from];
+    gesture.correctOnCancel = motions.get(piece)?.to === piece;
+    motions.delete(piece);
     clearHighlight(from);
     buttons[from].classList.add('drag-source');
     const scale = Math.min(devicePixelRatio, 2, 512 / Math.max(width, height));
@@ -330,7 +362,7 @@ function updateGesture(event) {
     ghost.height = Math.max(1, Math.round(height * scale));
     ghost.style.width = `${width}px`;
     ghost.style.height = `${height}px`;
-    drawPiece(ghostContext, order[from], 0, 0, ghost.width, ghost.height);
+    drawPiece(ghostContext, piece, 0, 0, ghost.width, ghost.height);
     ghost.hidden = false;
     renderPicture();
   }
@@ -498,8 +530,10 @@ function setupControls() {
     if (!button || gesture || !event.isPrimary || event.button !== 0 || isSolved(order)) return;
     const bounds = button.getBoundingClientRect();
     const { width, height } = fitPhoto(bounds.width, bounds.height);
+    const index = Number(button.dataset.position);
     gesture = {
-      id: event.pointerId, from: Number(button.dataset.position), x: event.clientX, y: event.clientY,
+      id: event.pointerId, button, index, from: dragSourceAt(event.clientX, event.clientY, index),
+      x: event.clientX, y: event.clientY,
       width, height, target: -1, dragging: false,
     };
     button.setPointerCapture(event.pointerId);
@@ -508,7 +542,8 @@ function setupControls() {
   cells.addEventListener('pointerup', event => {
     if (gesture?.id !== event.pointerId) return;
     updateGesture(event);
-    const { from, target, dragging } = gesture;
+    if (!gesture) return;
+    const { from, target, dragging, index } = gesture;
     const hit = cellAt(event.clientX, event.clientY);
     if (dragging && target !== -1) {
       const position = droppedPosition();
@@ -517,7 +552,7 @@ function setupControls() {
       return;
     }
     cancelGesture();
-    if (!dragging && from === hit) activate(from);
+    if (!dragging && index === hit) activate(index);
   });
   for (const name of ['pointercancel', 'lostpointercapture']) {
     cells.addEventListener(name, event => {

@@ -229,7 +229,10 @@ function trackSwaps() {
     clearRect.apply(this, args);
   };
   context.drawImage = function (source, ...args) {
-    if (this.canvas.id === 'picture' && args.length === 8) {
+    if (args.length === 8 && this.canvas.id === 'drag-preview') {
+      const [sx, sy, sw, sh] = args;
+      window.draggedPiece = Math.round(sx / sw) + 3 * Math.round(sy / sh);
+    } else if (args.length === 8 && this.canvas.id === 'picture') {
       const [sx, sy, sw, sh, dx, dy, dw, dh] = args;
       const w = this.canvas.width / 3;
       const h = this.canvas.height / 3;
@@ -506,6 +509,58 @@ test('keyboard swaps animate across the board and rapid swaps retarget the same 
   await reloadPuzzle(page);
   assert.deepEqual(await order(page), afterHide);
   assert.deepEqual(await highlighted(page), []);
+});
+
+test('a rapid drag grabs the crop visible under the pointer during an exchange', async t => {
+  const { page } = await open(t, { options: { reducedMotion: 'no-preference' }, init: trackSwaps });
+  const start = await order(page);
+  const first = await center(cells(page).first());
+  const target = await center(cells(page).nth(4));
+
+  await clickSwap(page, 0, 8);
+  await stepSwaps(page, 12);
+  await page.mouse.move(first.x, first.y);
+  await page.mouse.down();
+  await page.mouse.move(target.x, target.y);
+  assert.equal(await page.locator('#drag-preview').isVisible(), true);
+  assert.equal(await page.evaluate(() => window.draggedPiece), start[0]);
+  assert.deepEqual(await page.evaluate(() => window.drawnPieces.map(({ piece }) => piece).sort()),
+    identity.filter(piece => piece !== start[0]));
+  await page.mouse.up();
+
+  const exchanged = withSwap(withSwap(start, 0, 8), 8, 4);
+  assert.deepEqual(await order(page), exchanged);
+  assert.equal(await stepSwaps(page, 500), 0);
+  assert.deepEqual(await piecePositions(page, [start[0], start[4], start[8]]), [[1, 1], [2, 2], [0, 0]]);
+  await waitForSave(page, exchanged);
+});
+
+test('canceling a rapid drag preserves the grabbed crop’s pending correctness feedback', async t => {
+  const { page } = await open(t, { options: { reducedMotion: 'no-preference' }, init: trackSwaps });
+  const start = [1, 2, 0, 4, 3, 5, 6, 7, 8];
+  await waitForSave(page, await order(page));
+  await page.evaluate(order => window.puzzleSave(saved => ({ ...saved, order })), start);
+  await reloadPuzzle(page);
+  const first = await center(cells(page).first());
+
+  await clickSwap(page, 0, 2);
+  assert.equal(await stepSwaps(page, 100), 1);
+  await page.mouse.move(first.x, first.y);
+  await page.mouse.down();
+  await page.mouse.move(2, 2);
+  assert.equal(await page.locator('#drag-preview').isVisible(), true);
+  assert.equal(await page.evaluate(() => window.draggedPiece), 0);
+  assert.equal(await stepSwaps(page, 500), 0);
+  assert.deepEqual(await highlighted(page), []);
+  await page.mouse.up();
+
+  const exchanged = withSwap(start, 0, 2);
+  assert.deepEqual(await order(page), exchanged);
+  assert.equal(await page.locator('#drag-preview').isVisible(), false);
+  assert.deepEqual(await piecePositions(page, [0, 1]), [[0, 0], [2, 0]]);
+  assert.deepEqual(await highlighted(page), [0]);
+  await page.locator('.cell.just-correct').waitFor({ state: 'detached' });
+  await waitForSave(page, exchanged);
 });
 
 test('correctness feedback follows arrival, clears when moved, and is static with reduced motion', async t => {
