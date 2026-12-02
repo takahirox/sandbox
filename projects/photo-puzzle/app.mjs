@@ -1,4 +1,5 @@
-import { copyPhoto, loadPhoto } from './photo.mjs';
+import { copyPhoto, encodePhoto, loadPhoto, loadSavedPhoto } from './photo.mjs';
+import { openProgress } from './progress.mjs';
 import { SIDE, isSolved, shuffledOrder, solvedOrder, swap } from './puzzle.mjs';
 
 const byId = id => document.getElementById(id);
@@ -7,6 +8,7 @@ const board = byId('board');
 const cells = byId('cells');
 const picture = byId('picture');
 const pictureContext = picture.getContext('2d');
+const confetti = byId('confetti');
 const ghost = byId('drag-preview');
 const ghostContext = ghost.getContext('2d');
 const status = byId('status');
@@ -14,6 +16,7 @@ const error = byId('error');
 const camera = byId('camera');
 const choose = byId('choose');
 const shuffle = byId('shuffle');
+const useSample = byId('use-sample');
 const photoFile = byId('photo-file');
 const cameraFile = byId('camera-file');
 const dialog = byId('camera-dialog');
@@ -21,6 +24,8 @@ const video = byId('camera-preview');
 const cameraStatus = byId('camera-status');
 const takePhoto = byId('take-photo');
 const capture = globalThis.__sandboxCapture === true;
+const progress = capture ? undefined : openProgress();
+const confettiColors = ['#ffba20', '#f45272', '#725de9', '#25c9a3', '#49a9ff'];
 
 let photo;
 let order;
@@ -28,6 +33,8 @@ let selected = -1;
 let gesture;
 let loading = false;
 let cameraRequest = 0;
+let saveRequest = 0;
+let celebrationTimer;
 
 const buttons = solvedOrder.map(index => {
   const button = document.createElement('button');
@@ -103,35 +110,90 @@ function select(index) {
   if (selected !== -1) buttons[selected].setAttribute('aria-pressed', 'true');
 }
 
-function announce(message, visible = false) {
-  status.className = visible ? 'status' : 'sr-only';
+function announce(message) {
   status.textContent = message;
+}
+
+function clearCelebration() {
+  clearTimeout(celebrationTimer);
+  board.classList.remove('celebrating');
+  status.className = 'sr-only';
+  confetti.replaceChildren();
+}
+
+function celebrate() {
+  announce('Congratulations!');
+  if (document.hidden) return;
+  status.className = 'status';
+  board.classList.add('celebrating');
+
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const { width, height } = board.getBoundingClientRect();
+    const burst = document.createDocumentFragment();
+    for (let index = 0; index < 36; index++) {
+      const particle = document.createElement('span');
+      const angle = index * Math.PI / 18;
+      const distance = .28 + (index % 7) * .044;
+      particle.style.setProperty('--x', `${Math.cos(angle) * width * distance}px`);
+      particle.style.setProperty('--y', `${Math.sin(angle) * height * distance}px`);
+      particle.style.setProperty('--spin', `${(index % 2 ? -1 : 1) * (180 + index * 19)}deg`);
+      particle.style.setProperty('--duration', `${1150 + (index % 5) * 100}ms`);
+      particle.style.setProperty('--color', confettiColors[index % confettiColors.length]);
+      burst.append(particle);
+    }
+    confetti.append(burst);
+  }
+  celebrationTimer = setTimeout(clearCelebration, 2800);
 }
 
 function beginRound(nextOrder) {
   clearGesture();
+  clearCelebration();
   select(-1);
   order = nextOrder;
   buttons.forEach(button => button.setAttribute('aria-pressed', 'false'));
   render();
 }
 
-function installPhoto(nextPhoto) {
+function installPhoto(nextPhoto, nextOrder) {
   if (photo) photo.canvas.width = 0;
   photo = nextPhoto;
   board.style.setProperty('--ratio', photo.ratio);
   board.hidden = false;
-  beginRound(capture ? [4, 0, 6, 1, 8, 2, 7, 3, 5] : shuffledOrder());
+  beginRound(nextOrder);
   shuffle.disabled = false;
+  if (nextPhoto.savedImage === null && document.activeElement === useSample) shuffle.focus();
+  useSample.hidden = photo.savedImage === null;
+}
+
+async function saveProgress(initialize = false) {
+  if (!progress) return;
+  const request = ++saveRequest;
+  const isCurrent = () => request === saveRequest;
+  const image = await photo.savedImage;
+  if (image === undefined || !isCurrent()) return;
+  await progress.write({ order: [...order], ratio: image ? photo.ratio : null, image }, isCurrent, initialize);
+}
+
+function startPhoto(nextPhoto, message) {
+  if (progress && nextPhoto.savedImage !== null) nextPhoto.savedImage = encodePhoto(nextPhoto.canvas);
+  installPhoto(nextPhoto, shuffledOrder());
+  saveProgress();
+  announce(message);
 }
 
 function exchange(first, second) {
+  if (isSolved(order)) return;
   select(-1);
   swap(order, first, second);
   render();
-  const solved = isSolved(order);
-  announce(solved ? 'Solved!' : 'Pieces swapped.', solved);
-  if (solved && board.contains(document.activeElement)) shuffle.focus({ preventScroll: true });
+  saveProgress();
+  if (isSolved(order)) {
+    celebrate();
+    if (board.contains(document.activeElement)) shuffle.focus({ preventScroll: true });
+  } else {
+    announce('Pieces swapped.');
+  }
 }
 
 function activate(index) {
@@ -190,19 +252,27 @@ function updateGesture(event) {
   gesture.target = target;
 }
 
-async function replacePhoto(input) {
-  const file = input.files[0];
-  input.value = '';
-  if (!file || loading) return;
+async function replacePhoto(load, message) {
+  if (loading) return;
   error.textContent = '';
-  loading = camera.disabled = choose.disabled = true;
+  loading = camera.disabled = choose.disabled = useSample.disabled = true;
   try {
-    installPhoto(await loadPhoto(file));
-    announce('New photo ready.');
+    startPhoto(await load(), message);
   } catch (failure) {
     error.textContent = failure.message;
   } finally {
-    loading = camera.disabled = choose.disabled = false;
+    loading = camera.disabled = choose.disabled = useSample.disabled = false;
+  }
+}
+
+async function loadSample() {
+  const sample = new Image();
+  try {
+    sample.src = './sample.webp';
+    await sample.decode();
+    return { ...copyPhoto(sample, sample.naturalWidth, sample.naturalHeight), savedImage: null };
+  } catch {
+    throw new Error('The sample could not be opened. Choose a photo to play.');
   }
 }
 
@@ -271,10 +341,16 @@ function setupControls() {
     photoFile.click();
   });
   for (const input of [photoFile, cameraFile]) {
-    input.addEventListener('change', () => replacePhoto(input));
+    input.addEventListener('change', () => {
+      const file = input.files[0];
+      input.value = '';
+      if (file) replacePhoto(() => loadPhoto(file), 'New photo ready.');
+    });
   }
+  useSample.addEventListener('click', () => replacePhoto(loadSample, 'Sample photo ready.'));
   shuffle.addEventListener('click', () => {
     beginRound(shuffledOrder());
+    saveProgress();
     announce('Pieces shuffled.');
   });
   byId('cancel-camera').addEventListener('click', closeCamera);
@@ -285,8 +361,7 @@ function setupControls() {
   takePhoto.addEventListener('click', () => {
     try {
       if (!video.videoWidth || !video.videoHeight) throw new Error();
-      installPhoto(copyPhoto(video, video.videoWidth, video.videoHeight));
-      announce('New photo ready.');
+      startPhoto(copyPhoto(video, video.videoWidth, video.videoHeight), 'New photo ready.');
     } catch {
       error.textContent = 'Could not take a photo. Try again or choose a photo.';
     } finally {
@@ -296,7 +371,13 @@ function setupControls() {
   // Never keep the webcam running while the page is away, including in the back/forward cache.
   window.addEventListener('pagehide', () => {
     clearGesture();
+    clearCelebration();
     closeCamera();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return;
+    clearGesture();
+    clearCelebration();
   });
 
   cells.addEventListener('pointerdown', event => {
@@ -351,16 +432,36 @@ function setupControls() {
   });
 }
 
+async function initializePuzzle() {
+  try {
+    const saved = await progress?.read();
+    if (saved) {
+      let restored;
+      try {
+        restored = saved.image === null && saved.ratio === null
+          ? await loadSample()
+          : await loadSavedPhoto(saved.image, saved.ratio);
+      } catch {
+        // A corrupt or unreadable saved image falls back to the sample.
+      }
+      // A photo chosen or captured while storage was loading takes precedence.
+      if (photo) return;
+      if (restored) {
+        installPhoto(restored, saved.order);
+        if (isSolved(order)) announce('Puzzle solved.');
+        return;
+      }
+    }
+    const sample = await loadSample();
+    if (photo) return;
+    installPhoto(sample, capture ? [4, 0, 6, 1, 8, 2, 7, 3, 5] : shuffledOrder());
+    saveProgress(true);
+  } catch (failure) {
+    if (!photo) error.textContent = failure.message;
+  }
+}
+
 if (capture) app.inert = true;
 else setupControls();
-
-try {
-  const sample = new Image();
-  sample.src = './sample.webp';
-  await sample.decode();
-  installPhoto(copyPhoto(sample, sample.naturalWidth, sample.naturalHeight));
-} catch {
-  error.textContent = 'The sample could not be opened. Choose a photo to play.';
-} finally {
-  camera.disabled = choose.disabled = false;
-}
+camera.disabled = choose.disabled = false;
+initializePuzzle();
