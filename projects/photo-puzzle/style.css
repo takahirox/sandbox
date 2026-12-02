@@ -150,11 +150,20 @@ button:focus-visible {
 .cell:nth-child(7) { border-bottom-left-radius: .75rem; }
 .cell:last-child { border-bottom-right-radius: .75rem; }
 
-.cell:focus-visible, .cell[aria-pressed="true"], .cell.drop-target {
+.cell:focus-visible,
+#selection-outline[hidden] + .cells .cell[aria-pressed="true"],
+.cell.drop-target,
+#selection-outline {
   z-index: 1;
   outline: 3px solid #fff;
   outline-offset: -5px;
   box-shadow: inset 0 0 0 7px #23382e;
+}
+
+#selection-outline {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
 }
 
 .cell.drag-source { background: #17272335; cursor: grabbing; }

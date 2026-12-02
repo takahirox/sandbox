@@ -565,6 +565,53 @@ test('a rapid tap selects the visible crop and ignores a corner once it is empty
   await waitForSave(page, retargeted);
 });
 
+test('the selection outline follows a moving crop and tapping it again clears selection', async t => {
+  const { page } = await open(t, { options: { ...mobile, reducedMotion: 'no-preference' }, init: trackSwaps });
+  const start = await order(page);
+  const first = cells(page).first();
+  const last = cells(page).last();
+  const outline = page.locator('#selection-outline');
+
+  await first.tap();
+  await last.tap();
+  const exchanged = withSwap(start, 0, 8);
+  await stepSwaps(page, 12);
+  await last.tap();
+  assert.equal(await first.getAttribute('aria-pressed'), 'true');
+  assert.equal(await first.evaluate(cell => getComputedStyle(cell).outlineStyle), 'none');
+
+  async function assertOutlineFollowsCrop() {
+    const [[x, y]] = await piecePositions(page, [start[8]]);
+    const photo = await picture(page).boundingBox();
+    const box = await outline.boundingBox();
+    assert.ok(box, 'The moving selection has a visible outline');
+    assert.ok(Math.abs(box.x - (photo.x + x * photo.width / 3)) < 1);
+    assert.ok(Math.abs(box.y - (photo.y + y * photo.height / 3)) < 1);
+    assert.ok(Math.abs(box.width - photo.width / 3) < 1);
+    assert.ok(Math.abs(box.height - photo.height / 3) < 1);
+  }
+
+  await assertOutlineFollowsCrop();
+  // The opposite crops overlap midway. The outlined tile should still be the one a tap hits.
+  await stepSwaps(page, 31);
+  await assertOutlineFollowsCrop();
+  const point = await center(outline);
+  await page.touchscreen.tap(point.x, point.y);
+  assert.equal(await first.getAttribute('aria-pressed'), 'false');
+  assert.equal(await outline.isVisible(), false);
+  assert.deepEqual(await order(page), exchanged);
+
+  await page.touchscreen.tap(point.x, point.y);
+  assert.equal(await first.getAttribute('aria-pressed'), 'true');
+  assert.equal(await stepSwaps(page, 500), 0);
+  assert.equal(await outline.isVisible(), false);
+  assert.equal(await first.evaluate(cell => getComputedStyle(cell).outlineStyle), 'solid');
+  await first.tap();
+  assert.equal(await first.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(await order(page), exchanged);
+  await waitForSave(page, exchanged);
+});
+
 test('canceling a rapid drag preserves the grabbed crop’s pending correctness feedback', async t => {
   const { page } = await open(t, { options: { reducedMotion: 'no-preference' }, init: trackSwaps });
   const start = [1, 2, 0, 4, 3, 5, 6, 7, 8];
