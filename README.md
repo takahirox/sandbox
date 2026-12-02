@@ -55,6 +55,33 @@ files outside it. Use ordinary files and directories; symbolic links are rejecte
 by the build. Projects that need build tools can generate static files into this
 same layout before the site build; automatic per-project builds are not included.
 
+## Photo Puzzle progress
+
+[Photo Puzzle](projects/photo-puzzle/index.html) saves the current round on the
+device after a photo change, shuffle, or tile swap. The project keeps one active
+IndexedDB record per browser origin. A tab marker in `sessionStorage` lets the
+same tab restore that record after a reload. Opening a separate tab shows the
+sample and leaves the existing save in place until someone plays in that tab.
+A browser that duplicates a tab's session may also copy its marker. A single
+IndexedDB marker orders pending saves across tabs so a slower photo encode
+cannot overwrite a newer round.
+
+The record contains a version, a tab marker, nine tile positions, and a save ID
+for rounds updated by the player. For a custom photo, it also contains the aspect
+ratio and a lossless PNG made from the oriented board image. The PNG is limited
+to a 1536 px edge and 10 MiB. Solved state comes from the tile order. The original
+file, its name and EXIF, drag state, and camera stream stay out of storage.
+Choosing or taking another photo overwrites the saved round. **Use sample**
+replaces it with sample progress and removes the custom PNG. The gallery always
+uses its own fixed sample round.
+
+Progress stays local to the browser. Closing a tab may leave its record on disk
+until the next saved round or until site data is cleared. If the browser blocks
+or evicts storage, loses the tab marker, or interrupts a save, the puzzle may
+resume at the last successful checkpoint or open a fresh sample. Leaving and
+returning to a live tab keeps its in-memory round. The webcam closes on page
+exit and stays off on restore.
+
 ## Build and preview locally
 
 Use Python 3.9 or newer and Node.js 22 or newer. Screenshot capture reuses the

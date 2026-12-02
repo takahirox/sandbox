@@ -21,6 +21,10 @@ const picture = page => page.locator('#picture');
 const reorder = page => page.getByRole('button', { name: 'Shuffle' });
 const camera = page => page.getByRole('button', { name: 'Camera', exact: true });
 const choose = page => page.getByRole('button', { name: 'Choose photo', exact: true });
+const sample = page => page.getByRole('button', { name: 'Use sample', exact: true });
+const banner = page => page.locator('#status.status');
+const confetti = page => page.locator('#confetti span');
+const pixels = page => picture(page).evaluate(canvas => canvas.toDataURL());
 const order = page => cells(page).evaluateAll(buttons =>
   buttons.map(button => Number(button.getAttribute('aria-label').split(' ').at(-1)) - 1));
 let browser, preview;
@@ -35,21 +39,22 @@ after(async () => {
   await preview?.close();
 });
 
-async function open(t, { options, init } = {}) {
+async function open(t, { options, init, unavailable = [] } = {}) {
   const context = await browser.newContext({ reducedMotion: 'reduce', serviceWorkers: 'block', ...options });
-  const page = await context.newPage();
-  page.setDefaultTimeout(5000);
   const unexpected = [];
-  const assets = ['', 'style.css', 'app.mjs', 'puzzle.mjs', 'photo.mjs', 'sample.webp'];
+  const assets = ['', 'style.css', 'app.mjs', 'puzzle.mjs', 'photo.mjs', 'progress.mjs', 'sample.webp'];
   t.after(async () => {
     await context.close();
     assert.deepEqual(unexpected, []);
   });
-  page.on('pageerror', error => unexpected.push(error.message));
-  page.on('console', message => {
-    if (message.type() === 'error' && !message.text().startsWith('Failed to load resource:')) {
-      unexpected.push(message.text());
-    }
+  context.on('page', page => {
+    page.setDefaultTimeout(5000);
+    page.on('pageerror', error => unexpected.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error' && !message.text().startsWith('Failed to load resource:')) {
+        unexpected.push(message.text());
+      }
+    });
   });
   await context.route('**/*', route => {
     const request = route.request();
@@ -64,7 +69,7 @@ async function open(t, { options, init } = {}) {
     unexpected.push('WebSocket');
     socket.close();
   });
-  await page.addInitScript(() => {
+  await context.addInitScript(unavailable => {
     let seed = 72;
     Math.random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
     window.photoURLs = [];
@@ -76,10 +81,36 @@ async function open(t, { options, init } = {}) {
         return result;
       };
     }
-    for (const key of ['localStorage', 'sessionStorage', 'indexedDB', 'caches']) {
-      Object.defineProperty(window, key, { get() { throw new Error('Attempted to access ' + key); } });
+    window.storageAccess = [];
+    for (const key of unavailable) {
+      Object.defineProperty(window, key, {
+        get() {
+          window.storageAccess.push(key);
+          throw new Error('Attempted to access ' + key);
+        },
+      });
     }
-  });
+    window.puzzleSave = async update => {
+      const database = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('sandbox-photo-puzzle', 1);
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => resolve(request.result);
+      });
+      try {
+        return await new Promise((resolve, reject) => {
+          const transaction = database.transaction('progress', update ? 'readwrite' : 'readonly');
+          const store = transaction.objectStore('progress');
+          const request = store.get('active');
+          request.onsuccess = () => { if (update) store.put(update(request.result), 'active'); };
+          transaction.oncomplete = () => resolve(request.result);
+          transaction.onabort = () => reject(transaction.error);
+        });
+      } finally {
+        database.close();
+      }
+    };
+  }, unavailable);
+  const page = await context.newPage();
   if (init) await page.addInitScript(init);
   await page.goto(preview.origin + project);
   await board(page).waitFor();
@@ -96,7 +127,7 @@ async function assertFit(page, ratio) {
   }
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width);
   assert.equal(await cells(page).count(), 9);
-  for (const button of await page.locator('header button, .cell').all()) {
+  for (const button of await page.locator('header button:visible, .cell').all()) {
     const target = await button.boundingBox();
     assert.ok(target.width >= 44 && target.height >= 44, JSON.stringify(target));
   }
@@ -153,7 +184,29 @@ async function solve(page) {
     [pieces[index], pieces[from]] = [pieces[from], pieces[index]];
   }
   assert.deepEqual(await order(page), identity);
-  assert.equal(await page.getByText('Solved!', { exact: true }).isVisible(), true);
+  assert.equal(await banner(page).textContent(), 'Congratulations!');
+}
+
+async function waitForSave(page, pieces, ratio = null) {
+  await page.waitForFunction(async ({ pieces, ratio }) => {
+    const saved = await window.puzzleSave();
+    return saved?.ratio === ratio && saved.order.every((piece, index) => piece === pieces[index]);
+  }, { pieces, ratio });
+}
+
+async function holdNextEncode(page) {
+  await page.evaluate(() => {
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (callback, ...options) {
+      HTMLCanvasElement.prototype.toBlob = encode;
+      encode.call(this, blob => { window.releaseEncode = () => callback(blob); }, ...options);
+    };
+  });
+}
+
+async function reloadPuzzle(page) {
+  await page.reload();
+  await board(page).waitFor();
 }
 
 async function assertColors(page, layout, region = { top: 0, height: 1 }) {
@@ -172,6 +225,7 @@ async function assertColors(page, layout, region = { top: 0, height: 1 }) {
 
 test('gallery preview is inert, deterministic, and does not touch either camera path', async t => {
   const { page } = await open(t, {
+    unavailable: ['localStorage', 'sessionStorage', 'indexedDB', 'caches'],
     init: () => {
       window.__sandboxCapture = true;
       Math.random = () => { throw new Error('Preview tried to shuffle'); };
@@ -189,9 +243,11 @@ test('gallery preview is inert, deterministic, and does not touch either camera 
   });
   assert.deepEqual(await order(page), pieces);
   assert.deepEqual(await page.evaluate(() => window.photoURLs), []);
-  await page.reload();
-  await board(page).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.storageAccess), []);
+  assert.equal(await confetti(page).count(), 0);
+  await reloadPuzzle(page);
   assert.deepEqual(await order(page), pieces);
+  assert.deepEqual(await page.evaluate(() => window.storageAccess), []);
 });
 
 test('desktop mouse drag, outside drop, keyboard selection, completion and reshuffle', async t => {
@@ -235,13 +291,17 @@ test('desktop mouse drag, outside drop, keyboard selection, completion and reshu
   await solve(page);
   assert.equal(await page.locator('.cell[tabindex="0"]').count(), 0);
   assert.deepEqual(await board(page).evaluate(node => [
-    getComputedStyle(node).animationName, getComputedStyle(node.querySelector('button')).boxShadow,
-  ]), ['none', 'none']);
+    getComputedStyle(node.querySelector('#picture')).animationName,
+    getComputedStyle(node.querySelector('#picture')).boxShadow,
+    getComputedStyle(node.querySelector('button')).boxShadow,
+  ]).then(([animation, glow, seams]) => [animation, glow !== 'none', seams]), ['none', true, 'none']);
+  assert.equal(await banner(page).getAttribute('role'), 'status');
+  assert.equal(await confetti(page).count(), 0);
   await reorder(page).click();
   const shuffled = await order(page);
   assert.deepEqual([...shuffled].sort(), identity);
   assert.notDeepEqual(shuffled, identity);
-  assert.equal(await page.getByText('Solved!', { exact: true }).count(), 0);
+  assert.equal(await banner(page).count(), 0);
 });
 
 test('mobile touch drag, cancel, outside drop, tapping, and scrolling outside the board', async t => {
@@ -326,9 +386,284 @@ test('mobile native capture and file selection reconstruct EXIF portrait and lan
   assert.deepEqual(urls.map(([method]) => method), ['createObjectURL', 'revokeObjectURL', 'createObjectURL', 'revokeObjectURL']);
   assert.equal(urls[0][1], urls[1][1]);
   assert.equal(urls[2][1], urls[3][1]);
-  await page.reload();
-  await board(page).waitFor();
+  await waitForSave(page, identity, 405 / 273);
+  await reloadPuzzle(page);
+  await assertFit(page, 405 / 273);
+  assert.deepEqual(await order(page), identity);
+  assert.equal(await pixels(page), 'data:image/png;base64,' + landscape.buffer.toString('base64'));
+  assert.equal(await banner(page).count(), 0);
+});
+
+test('mobile completion celebrates once per round and clears without intercepting controls', async t => {
+  const { page } = await open(t, {
+    options: { ...mobile, reducedMotion: 'no-preference' },
+    init: () => {
+      window.photoPops = 0;
+      document.addEventListener('animationstart', event => {
+        if (event.animationName === 'photo-pop') window.photoPops++;
+      });
+    },
+  });
+  const assertBurst = async count => {
+    await page.waitForFunction(count => window.photoPops === count, count);
+    assert.equal(await confetti(page).count(), 36);
+    assert.deepEqual(await confetti(page).first().evaluate(particle => {
+      const style = getComputedStyle(particle);
+      return [style.animationName, style.pointerEvents];
+    }), ['confetti-burst', 'none']);
+    assert.equal(await confetti(page).evaluateAll(particles =>
+      new Set(particles.map(particle => getComputedStyle(particle).backgroundColor)).size), 5);
+    assert.equal(await banner(page).evaluate(status => getComputedStyle(status).pointerEvents), 'none');
+    const box = await banner(page).boundingBox();
+    const { width, height } = page.viewportSize();
+    assert.ok(box.width > 150 && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height);
+  };
+
+  await solve(page);
+  await assertBurst(1);
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('blur'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  await banner(page).waitFor({ state: 'detached' });
+  assert.equal(await confetti(page).count(), 0);
+  assert.equal(await page.evaluate(() => window.photoPops), 1);
+  assert.deepEqual(await order(page), identity);
+
+  await waitForSave(page, identity);
+  await reloadPuzzle(page);
+  assert.deepEqual(await order(page), identity);
+  assert.equal(await banner(page).count(), 0);
+  assert.equal(await confetti(page).count(), 0);
+  assert.equal(await page.evaluate(() => window.photoPops), 0);
+
+  await reorder(page).tap();
+  await solve(page);
+  await assertBurst(1);
+  await reorder(page).tap();
+  assert.equal(await confetti(page).count(), 0);
+  assert.equal(await banner(page).count(), 0);
+
+  await solve(page);
+  await assertBurst(2);
+  await chooseFile(page, choose(page), await fixture(page, 273, 405));
+  assert.equal(await confetti(page).count(), 0);
+  assert.equal(await banner(page).count(), 0);
+
+  await solve(page);
+  await assertBurst(3);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.equal(await confetti(page).count(), 0);
+  assert.equal(await banner(page).count(), 0);
+  assert.deepEqual(await order(page), identity);
+  assert.equal(await page.evaluate(() => window.photoPops), 3);
+
+  await reorder(page).tap();
+  await solve(page);
+  await assertBurst(4);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  assert.equal(await confetti(page).count(), 0);
+  assert.equal(await banner(page).count(), 0);
+});
+
+test('mobile reload restores exact photo pixels, orientation and order, and Use sample removes the photo', async t => {
+  const { page, context } = await open(t, { options: mobile });
+  const portrait = await fixture(page, 3000, 1800, 'jpeg', true);
+  await chooseFile(page, choose(page), portrait);
+  await assertFit(page, 1800 / 3000);
+  const initial = await order(page);
+  await cells(page).nth(0).tap();
+  await cells(page).nth(8).tap();
+  const moved = withSwap(initial, 0, 8);
+  assert.deepEqual(await order(page), moved);
+  await assertColors(page, moved.map(piece => [6, 3, 0, 7, 4, 1, 8, 5, 2][piece]));
+  const original = await pixels(page);
+  await waitForSave(page, moved, .6);
+  const stored = await page.evaluate(async () => {
+    const saved = await window.puzzleSave();
+    const bytes = new Uint8Array(await saved.image.arrayBuffer());
+    const header = new DataView(bytes.buffer);
+    const chunks = [];
+    for (let offset = 8; offset + 12 <= bytes.length; offset += header.getUint32(offset) + 12) {
+      chunks.push(String.fromCharCode(...bytes.subarray(offset + 4, offset + 8)));
+    }
+    return {
+      keys: Object.keys(saved).sort(), version: saved.version, type: saved.image.type, size: saved.image.size,
+      dimensions: [header.getUint32(16), header.getUint32(20)], exif: chunks.includes('eXIf'),
+    };
+  });
+  assert.deepEqual(stored.keys, ['image', 'order', 'ratio', 'saveId', 'tab', 'version']);
+  assert.equal(stored.version, 1);
+  assert.equal(stored.type, 'image/png');
+  assert.equal(stored.exif, false);
+  assert.deepEqual(stored.dimensions, [922, 1536]);
+  assert.ok(stored.size <= 10 * 1024 * 1024);
+
+  const otherTab = await context.newPage();
+  await otherTab.goto(preview.origin + project);
+  await board(otherTab).waitFor();
+  await assertFit(otherTab, 900 / 720);
+  await otherTab.close();
+
+  await cells(page).nth(2).tap();
+  await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  });
+  assert.deepEqual(await order(page), moved);
+  assert.equal(await pixels(page), original);
+  await reloadPuzzle(page);
+  await assertFit(page, .6);
+  assert.deepEqual(await order(page), moved);
+  assert.equal(await pixels(page), original);
+  assert.equal(await page.locator('.cell[aria-pressed="true"]').count(), 0);
+
+  await reorder(page).tap();
+  const reshuffled = await order(page);
+  assert.notDeepEqual(reshuffled, moved);
+  await waitForSave(page, reshuffled, .6);
+  await reloadPuzzle(page);
+  assert.deepEqual(await order(page), reshuffled);
+
+  // Force gallery mode in this very tab while a custom puzzle is still saved.
+  await page.addInitScript(() => { window.__sandboxCapture = sessionStorage.getItem('test-gallery') === 'yes'; });
+  await page.evaluate(() => sessionStorage.setItem('test-gallery', 'yes'));
+  await reloadPuzzle(page);
   await assertFit(page, 900 / 720);
+  assert.equal(await page.locator('main').evaluate(main => main.inert), true);
+  assert.notEqual(await pixels(page), original);
+  await page.evaluate(() => sessionStorage.removeItem('test-gallery'));
+  await reloadPuzzle(page);
+  assert.deepEqual(await order(page), reshuffled);
+  await assertFit(page, .6);
+
+  await sample(page).tap();
+  await page.waitForFunction(() => document.querySelector('#use-sample').hidden);
+  assert.equal(await sample(page).count(), 0);
+  await assertFit(page, 900 / 720);
+  const sampleOrder = await order(page);
+  await cells(page).nth(1).tap();
+  await cells(page).nth(7).tap();
+  const sampleMoved = withSwap(sampleOrder, 1, 7);
+  await waitForSave(page, sampleMoved);
+  assert.equal(await page.evaluate(async () => (await window.puzzleSave()).image), null);
+  const samplePixels = await pixels(page);
+  await reloadPuzzle(page);
+  assert.deepEqual(await order(page), sampleMoved);
+  assert.equal(await pixels(page), samplePixels);
+});
+
+test('a delayed photo save or restore cannot replace the newest photo and tile order', async t => {
+  const { page } = await open(t);
+  await holdNextEncode(page);
+  await chooseFile(page, choose(page), await fixture(page, 405, 273));
+  await page.waitForFunction(() => window.releaseEncode);
+  await chooseFile(page, choose(page), await fixture(page, 273, 405));
+  await reorder(page).click();
+  const newer = await order(page);
+  await waitForSave(page, newer, 273 / 405);
+  await page.evaluate(() => window.releaseEncode());
+  await waitForSave(page, newer, 273 / 405);
+
+  await page.addInitScript(() => {
+    const decode = Image.prototype.decode;
+    Image.prototype.decode = async function () {
+      if (this.src.startsWith('blob:')) {
+        Image.prototype.decode = decode;
+        await new Promise(resolve => { window.releaseRestore = resolve; });
+      }
+      return decode.call(this);
+    };
+  });
+  await page.reload();
+  await page.waitForFunction(() => window.releaseRestore);
+  await chooseFile(page, choose(page), await fixture(page, 315, 270));
+  await reorder(page).click();
+  const newest = await order(page);
+  await waitForSave(page, newest, 315 / 270);
+  const newestPixels = await pixels(page);
+  await page.evaluate(() => window.releaseRestore());
+  await page.waitForFunction(() => window.photoURLs.filter(([method]) => method === 'revokeObjectURL').length === 2);
+  assert.deepEqual(await order(page), newest);
+  assert.equal(await pixels(page), newestPixels);
+  // Let the next reload complete normally and verify the persisted winner as well.
+  await page.reload();
+  await page.waitForFunction(() => window.releaseRestore);
+  await page.evaluate(() => window.releaseRestore());
+  await board(page).waitFor();
+  assert.deepEqual(await order(page), newest);
+  assert.equal(await pixels(page), newestPixels);
+});
+
+test('an older photo encode in another tab cannot overwrite the newer round', async t => {
+  const { context, page: older } = await open(t);
+  await waitForSave(older, await order(older));
+  await holdNextEncode(older);
+  await chooseFile(older, choose(older), await fixture(older, 405, 273));
+  await older.waitForFunction(() => window.releaseEncode);
+
+  const newer = await context.newPage();
+  await newer.goto(preview.origin + project);
+  await board(newer).waitFor();
+  await chooseFile(newer, choose(newer), await fixture(newer, 273, 405));
+  const initial = await order(newer);
+  await reorder(newer).click();
+  const shuffled = await order(newer);
+  assert.notDeepEqual(shuffled, initial);
+  const expectedPhoto = await pixels(newer);
+  await waitForSave(newer, shuffled, 273 / 405);
+
+  await older.evaluate(async () => {
+    window.releaseEncode();
+    // Let the encode's promise callbacks queue any write before reading the shared store.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await window.puzzleSave();
+  });
+  await reloadPuzzle(newer);
+  await assertFit(newer, 273 / 405);
+  assert.deepEqual(await order(newer), shuffled);
+  assert.equal(await pixels(newer), expectedPhoto);
+});
+
+test('corrupt saved progress and images fall back to a fresh playable sample', async t => {
+  const { page } = await open(t);
+  const initial = await order(page);
+  await waitForSave(page, initial);
+  await page.evaluate(() => window.puzzleSave(saved => ({ ...saved, order: Array(9).fill(0) })));
+  await reloadPuzzle(page);
+  assert.deepEqual(await order(page), initial);
+  await waitForSave(page, initial);
+
+  await chooseFile(page, choose(page), await fixture(page, 273, 405));
+  await waitForSave(page, await order(page), 273 / 405);
+  await page.evaluate(async () => {
+    const { image } = await window.puzzleSave();
+    await window.puzzleSave(saved => ({ ...saved, image: image.slice(0, 24, 'image/png') }));
+  });
+  await reloadPuzzle(page);
+  await assertFit(page, 900 / 720);
+  assert.equal(await sample(page).count(), 0);
+  await reorder(page).click();
+  const fresh = await order(page);
+  assert.notDeepEqual(fresh, identity);
+  await waitForSave(page, fresh);
+});
+
+test('unavailable browser storage still allows choosing a photo and solving', async t => {
+  const { page } = await open(t, { unavailable: ['indexedDB'] });
+  assert.deepEqual(await page.evaluate(() => window.storageAccess), ['indexedDB']);
+  await chooseFile(page, choose(page), await fixture(page, 273, 405));
+  await solve(page);
+  await assertColors(page, identity);
+  await reloadPuzzle(page);
+  await assertFit(page, 900 / 720);
+  assert.equal(await banner(page).count(), 0);
 });
 
 test('mobile panorama keeps nine touch targets and reconstructs the full photo at its original aspect ratio', async t => {
@@ -414,7 +749,13 @@ test('invalid and oversized files preserve the board, and large valid images use
   assert.equal(await page.getByRole('alert').textContent(), '');
   await assertFit(page, 3001 / 1901);
   assert.deepEqual(await picture(page).evaluate(canvas => [canvas.width, canvas.height]), [1536, 975]);
-  await assertColors(page, await order(page));
+  const pieces = await order(page);
+  await assertColors(page, pieces);
+  await waitForSave(page, pieces, 3001 / 1901);
+  await reloadPuzzle(page);
+  await assertFit(page, 3001 / 1901);
+  assert.deepEqual(await order(page), pieces);
+  await assertColors(page, pieces);
 });
 
 test('desktop camera takes a frame and closes active or late tracks on capture, cancel, and pagehide', async t => {
@@ -463,6 +804,7 @@ test('desktop camera takes a frame and closes active or late tracks on capture, 
   // Video paths can round color channels differently across platforms.
   assert.ok(pixel.every((value, channel) => Math.abs(value - [153, 34, 102, 255][channel]) < 5));
   const captured = await picture(page).evaluate(canvas => canvas.toDataURL());
+  const capturedOrder = await order(page);
 
   await camera(page).click();
   await page.waitForFunction(() => !document.querySelector('#take-photo').disabled);
@@ -477,6 +819,12 @@ test('desktop camera takes a frame and closes active or late tracks on capture, 
   await page.evaluate(() => window.releaseCamera());
   await page.waitForFunction(() => window.streams[3].getVideoTracks()[0].readyState === 'ended');
   assert.equal(await picture(page).evaluate(canvas => canvas.toDataURL()), captured);
+  await waitForSave(page, capturedOrder, 320 / 240);
+  await reloadPuzzle(page);
+  assert.deepEqual(await order(page), capturedOrder);
+  assert.equal(await pixels(page), captured);
+  assert.deepEqual(await page.evaluate(() => window.requests), []);
+  assert.equal(await dialog.isVisible(), false);
 });
 
 test('camera denial and unavailable camera produce actionable feedback and keep the puzzle playable', async t => {
