@@ -42,6 +42,7 @@ let cameraRequest = 0;
 let saveRequest = 0;
 let celebrationTimer;
 let frameRequest;
+let hitContext;
 
 const buttons = solvedOrder.map(index => {
   const button = document.createElement('button');
@@ -330,16 +331,35 @@ function cellAt(x, y) {
   return Number(document.elementFromPoint(x, y)?.closest('.cell')?.dataset.position ?? -1);
 }
 
+function hasPaintedPixel(crop, x, y) {
+  if (!hitContext) {
+    const pixel = document.createElement('canvas');
+    pixel.width = pixel.height = 1;
+    hitContext = pixel.getContext('2d', { willReadFrequently: true });
+  }
+  const { piece, left, top, right, bottom } = crop;
+  // Render just the pixel under the pointer at the same scale and offset as the last frame.
+  hitContext.clearRect(0, 0, 1, 1);
+  drawPiece(hitContext, piece, left - Math.floor(x), top - Math.floor(y), right - left, bottom - top);
+  return hitContext.getImageData(0, 0, 1, 1).data[3] > 0;
+}
+
 function pieceIndexAt(clientX, clientY, index) {
   if (paintedMotions.length === 0) return index;
   const bounds = picture.getBoundingClientRect();
   const x = (clientX - bounds.left) * picture.width / bounds.width;
   const y = (clientY - bounds.top) * picture.height / bounds.height;
-  // Moving crops are painted above stationary ones. Match the topmost crop in the last frame.
-  const hit = paintedMotions.findLast(({ left, top, right, bottom }) =>
-    x >= left && x < right && y >= top && y < bottom);
-  if (hit) return order.indexOf(hit.piece);
-  return motions.has(order[index]) ? -1 : index;
+  let clearCrop;
+  // Moving crops are painted above stationary ones. Search from the top of the last frame.
+  for (let layer = paintedMotions.length - 1; layer >= 0; layer--) {
+    const crop = paintedMotions[layer];
+    if (x < crop.left || x >= crop.right || y < crop.top || y >= crop.bottom) continue;
+    if (hasPaintedPixel(crop, x, y)) return order.indexOf(crop.piece);
+    clearCrop ??= crop;
+  }
+  // Preserve hits on stationary cells and on transparent moving crops over an empty cell.
+  if (!motions.has(order[index])) return index;
+  return clearCrop ? order.indexOf(clearCrop.piece) : -1;
 }
 
 function clearGesture() {

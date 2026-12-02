@@ -144,13 +144,14 @@ function withSwap(pieces, first, second) {
   return pieces.map((piece, index) => index === first ? pieces[second] : index === second ? pieces[first] : piece);
 }
 
-async function fixture(page, width, height, subtype = 'png', rotate = false) {
-  const encoded = await page.evaluate(({ width, height, palette, subtype }) => {
+async function fixture(page, width, height, { subtype = 'png', rotate = false, transparent = [] } = {}) {
+  const encoded = await page.evaluate(({ width, height, palette, subtype, transparent }) => {
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     const context = canvas.getContext('2d');
     palette.forEach((color, index) => {
+      if (transparent.includes(index)) return;
       const column = index % 3;
       const row = Math.floor(index / 3);
       const x = Math.round(column * width / 3);
@@ -159,7 +160,7 @@ async function fixture(page, width, height, subtype = 'png', rotate = false) {
       context.fillRect(x, y, Math.round((column + 1) * width / 3) - x, Math.round((row + 1) * height / 3) - y);
     });
     return canvas.toDataURL('image/' + subtype, .95).split(',')[1];
-  }, { width, height, palette, subtype });
+  }, { width, height, palette, subtype, transparent });
   let buffer = Buffer.from(encoded, 'base64');
   if (rotate) {
     // JPEG APP1 with an EXIF orientation of 6 (a 90° clockwise rotation).
@@ -173,7 +174,7 @@ async function chooseFile(page, control, file) {
   const chooser = page.waitForEvent('filechooser');
   await control.click();
   await (await chooser).setFiles(file);
-  await page.waitForFunction(() => !document.querySelector('#choose').disabled);
+  await page.waitForFunction(() => !document.querySelector('#choose').disabled, null, { polling: 25 });
 }
 
 async function solve(page, activate = cell => cell.click()) {
@@ -565,6 +566,67 @@ test('a rapid tap selects the visible crop and ignores a corner once it is empty
   await waitForSave(page, retargeted);
 });
 
+test('rapid touch input hits visible crops through a transparent moving tile', async t => {
+  const { page, context } = await open(t, {
+    options: { ...mobile, reducedMotion: 'no-preference' }, init: trackSwaps,
+  });
+  const start = [8, 1, 0, 3, 4, 5, 6, 7, 2];
+  await chooseFile(page, choose(page), await fixture(page, 270, 270, { transparent: [8] }));
+  await waitForSave(page, await order(page), 1);
+  await page.evaluate(order => window.puzzleSave(saved => ({ ...saved, order })), start);
+  await reloadPuzzle(page);
+
+  const first = cells(page).first();
+  const last = cells(page).last();
+  await first.tap();
+  assert.equal(await first.getAttribute('aria-pressed'), 'true', 'A clear tile remains selectable in its cell');
+  await last.tap();
+  const exchanged = withSwap(start, 0, 8);
+  assert.deepEqual(await order(page), exchanged);
+
+  await stepSwaps(page, 12);
+  await first.tap();
+  assert.equal(await last.getAttribute('aria-pressed'), 'true', 'A clear moving tile can be selected over an empty cell');
+  await first.tap();
+  assert.equal(await last.getAttribute('aria-pressed'), 'false');
+
+  const middle = cells(page).nth(4);
+  await stepSwaps(page, 13);
+  const { x, y, width, height } = await middle.boundingBox();
+  const stationary = { x: Math.round(x + width / 4), y: Math.round(y + height / 4) };
+  await page.touchscreen.tap(stationary.x, stationary.y);
+  assert.equal(await middle.getAttribute('aria-pressed'), 'true', 'A stationary tile can be selected through the clear crop');
+  await page.touchscreen.tap(stationary.x, stationary.y);
+  assert.equal(await middle.getAttribute('aria-pressed'), 'false');
+
+  await stepSwaps(page, 18);
+  const point = await center(middle);
+  const color = await picture(page).evaluate((canvas, { x, y }) => {
+    const bounds = canvas.getBoundingClientRect();
+    const pixelX = Math.floor((x - bounds.left) * canvas.width / bounds.width);
+    const pixelY = Math.floor((y - bounds.top) * canvas.height / bounds.height);
+    return Array.from(canvas.getContext('2d').getImageData(pixelX, pixelY, 1, 1).data);
+  }, point);
+  assert.deepEqual(color, [...palette[2], 255], 'The lower blue crop is visible at the crossing');
+  await page.touchscreen.tap(point.x, point.y);
+  assert.equal(await first.getAttribute('aria-pressed'), 'true', 'The tap selects the blue crop');
+  await page.touchscreen.tap(point.x, point.y);
+  assert.equal(await first.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(await order(page), exchanged);
+
+  const cdp = await context.newCDPSession(page);
+  const target = await center(cells(page).nth(2));
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [target] });
+  assert.equal(await page.locator('#drag-preview').isVisible(), true);
+  assert.equal(await page.evaluate(() => window.draggedPiece), 2);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await stepSwaps(page, 210);
+  const retargeted = withSwap(exchanged, 0, 2);
+  assert.deepEqual(await order(page), retargeted);
+  await waitForSave(page, retargeted, 1);
+});
+
 test('the selection outline follows a moving crop and tapping it again clears selection', async t => {
   const { page } = await open(t, { options: { ...mobile, reducedMotion: 'no-preference' }, init: trackSwaps });
   const start = await order(page);
@@ -697,7 +759,7 @@ test('mobile native capture and file selection reconstruct EXIF portrait and lan
     },
   });
   const landscape = await fixture(page, 405, 273);
-  const portrait = await fixture(page, 405, 273, 'jpeg', true);
+  const portrait = await fixture(page, 405, 273, { subtype: 'jpeg', rotate: true });
   const chooser = page.waitForEvent('filechooser');
   await camera(page).tap();
   const native = await chooser;
@@ -847,7 +909,7 @@ test('portrait and landscape completion show falling confetti once per round and
 
 test('mobile reload restores exact photo pixels, orientation and order, and Use sample removes the photo', async t => {
   const { page, context } = await open(t, { options: mobile });
-  const portrait = await fixture(page, 3000, 1800, 'jpeg', true);
+  const portrait = await fixture(page, 3000, 1800, { subtype: 'jpeg', rotate: true });
   await chooseFile(page, choose(page), portrait);
   await assertFit(page, 1800 / 3000);
   const initial = await order(page);
@@ -1041,7 +1103,7 @@ test('unavailable browser storage still allows choosing a photo and solving', as
 
 test('mobile panorama keeps nine touch targets and reconstructs the full photo at its original aspect ratio', async t => {
   const { page, context } = await open(t, { options: { ...mobile, viewport: { width: 390, height: 740 } } });
-  await chooseFile(page, choose(page), await fixture(page, 6000, 1000, 'jpeg'));
+  await chooseFile(page, choose(page), await fixture(page, 6000, 1000, { subtype: 'jpeg' }));
   assert.equal(await page.getByRole('alert').textContent(), '');
   await assertFit(page);
   const original = await order(page);
@@ -1118,7 +1180,7 @@ test('invalid and oversized files preserve the board, and large valid images use
   assert.match(await page.getByRole('alert').textContent(), /over 24 MB/);
   assert.deepEqual(await page.evaluate(() => window.photoURLs.map(([method]) => method)), ['createObjectURL', 'revokeObjectURL']);
 
-  await chooseFile(page, choose(page), await fixture(page, 3001, 1901, 'webp'));
+  await chooseFile(page, choose(page), await fixture(page, 3001, 1901, { subtype: 'webp' }));
   assert.equal(await page.getByRole('alert').textContent(), '');
   await assertFit(page, 3001 / 1901);
   assert.deepEqual(await picture(page).evaluate(canvas => [canvas.width, canvas.height]), [1536, 975]);
