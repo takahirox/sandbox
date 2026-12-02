@@ -309,7 +309,7 @@ function cellAt(x, y) {
   return Number(document.elementFromPoint(x, y)?.closest('.cell')?.dataset.position ?? -1);
 }
 
-function dragSourceAt(clientX, clientY, index) {
+function pieceIndexAt(clientX, clientY, index) {
   if (paintedMotions.length === 0) return index;
   const bounds = picture.getBoundingClientRect();
   const x = (clientX - bounds.left) * picture.width / bounds.width;
@@ -532,7 +532,7 @@ function setupControls() {
     const { width, height } = fitPhoto(bounds.width, bounds.height);
     const index = Number(button.dataset.position);
     gesture = {
-      id: event.pointerId, button, index, from: dragSourceAt(event.clientX, event.clientY, index),
+      id: event.pointerId, button, index, from: pieceIndexAt(event.clientX, event.clientY, index),
       x: event.clientX, y: event.clientY,
       width, height, target: -1, dragging: false,
     };
@@ -552,7 +552,7 @@ function setupControls() {
       return;
     }
     cancelGesture();
-    if (!dragging && index === hit) activate(index);
+    if (!dragging && from !== -1 && index === hit) activate(from);
   });
   for (const name of ['pointercancel', 'lostpointercapture']) {
     cells.addEventListener(name, event => {

@@ -176,13 +176,13 @@ async function chooseFile(page, control, file) {
   await page.waitForFunction(() => !document.querySelector('#choose').disabled);
 }
 
-async function solve(page) {
+async function solve(page, activate = cell => cell.click()) {
   const pieces = await order(page);
   for (const index of identity) {
     const from = pieces.indexOf(index);
     if (from === index) continue;
-    await cells(page).nth(index).click();
-    await cells(page).nth(from).click();
+    await activate(cells(page).nth(index));
+    await activate(cells(page).nth(from));
     [pieces[index], pieces[from]] = [pieces[from], pieces[index]];
   }
   assert.deepEqual(await order(page), identity);
@@ -470,7 +470,8 @@ test('keyboard swaps animate across the board and rapid swaps retarget the same 
   assert.ok(midway[0].every(coordinate => coordinate > 0 && coordinate < 2));
   assert.ok(midway[1].every(coordinate => coordinate > 0 && coordinate < 2));
 
-  await clickSwap(page, 8, 4);
+  await cells(page).nth(8).press('Enter');
+  await cells(page).nth(4).press('Space');
   const rapid = withSwap(firstSwap, 8, 4);
   assert.deepEqual(await order(page), rapid);
   assert.deepEqual(await piecePositions(page, moving), midway);
@@ -533,6 +534,35 @@ test('a rapid drag grabs the crop visible under the pointer during an exchange',
   assert.equal(await stepSwaps(page, 500), 0);
   assert.deepEqual(await piecePositions(page, [start[0], start[4], start[8]]), [[1, 1], [2, 2], [0, 0]]);
   await waitForSave(page, exchanged);
+});
+
+test('a rapid tap selects the visible crop and ignores a corner once it is empty', async t => {
+  const { page } = await open(t, { options: { ...mobile, reducedMotion: 'no-preference' }, init: trackSwaps });
+  const start = await order(page);
+  const first = cells(page).first();
+  const last = cells(page).last();
+
+  await first.tap();
+  await last.tap();
+  const exchanged = withSwap(start, 0, 8);
+  assert.deepEqual(await order(page), exchanged);
+
+  await stepSwaps(page, 12);
+  await first.tap();
+  assert.equal(await last.getAttribute('aria-pressed'), 'true');
+  assert.equal(await first.getAttribute('aria-pressed'), 'false');
+
+  await stepSwaps(page, 38);
+  await first.tap();
+  assert.equal(await last.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await order(page), exchanged);
+
+  await cells(page).nth(2).tap();
+  const retargeted = withSwap(exchanged, 8, 2);
+  assert.deepEqual(await order(page), retargeted);
+  assert.equal(await stepSwaps(page, 500), 0);
+  assert.deepEqual(await piecePositions(page, [start[0], start[2], start[8]]), [[2, 0], [2, 2], [0, 0]]);
+  await waitForSave(page, retargeted);
 });
 
 test('canceling a rapid drag preserves the grabbed crop’s pending correctness feedback', async t => {
@@ -671,6 +701,7 @@ test('portrait and landscape completion show falling confetti once per round and
       });
     },
   });
+  const solveRound = () => solve(page, cell => cell.press('Enter'));
   const assertFall = async count => {
     await page.waitForFunction(count => window.confettiFalls === count, count);
     assert.equal(await confetti(page).count(), 36);
@@ -705,7 +736,7 @@ test('portrait and landscape completion show falling confetti once per round and
   };
 
   const portrait = await board(page).boundingBox();
-  await solve(page);
+  await solveRound();
   await assertBanner(page, portrait);
   await assertFall(1);
   await page.setViewportSize({ width: 390, height: 700 });
@@ -730,21 +761,21 @@ test('portrait and landscape completion show falling confetti once per round and
   await assertFit(page, 900 / 720);
   await reorder(page).tap();
   const landscape = await board(page).boundingBox();
-  await solve(page);
+  await solveRound();
   await assertBanner(page, landscape);
   await assertFall(1);
   await reorder(page).tap();
   assert.equal(await confetti(page).count(), 0);
   assert.equal(await banner(page).count(), 0);
 
-  await solve(page);
+  await solveRound();
   await assertFall(2);
   const photo = await fixture(page, 273, 405);
   await chooseFile(page, choose(page), photo);
   assert.equal(await confetti(page).count(), 0);
   assert.equal(await banner(page).count(), 0);
 
-  await solve(page);
+  await solveRound();
   await assertFall(3);
   assert.equal(await pixels(page), 'data:image/png;base64,' + photo.buffer.toString('base64'));
   await page.evaluate(() => {
@@ -760,7 +791,7 @@ test('portrait and landscape completion show falling confetti once per round and
   assert.equal(await page.evaluate(() => window.confettiFalls), 3);
 
   await reorder(page).tap();
-  await solve(page);
+  await solveRound();
   await assertFall(4);
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
   assert.equal(await confetti(page).count(), 0);
