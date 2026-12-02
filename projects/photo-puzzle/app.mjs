@@ -8,6 +8,7 @@ const board = byId('board');
 const cells = byId('cells');
 const picture = byId('picture');
 const pictureContext = picture.getContext('2d');
+const selectionOutline = byId('selection-outline');
 const confetti = byId('confetti');
 const ghost = byId('drag-preview');
 const ghostContext = ghost.getContext('2d');
@@ -79,6 +80,17 @@ function movingPosition(motion, now) {
   };
 }
 
+function renderSelection() {
+  const crop = paintedMotions.find(({ piece }) => piece === order[selected]);
+  selectionOutline.hidden = !crop;
+  if (!crop) return;
+  const { left, top, right, bottom } = crop;
+  selectionOutline.style.left = `${left / picture.width * 100}%`;
+  selectionOutline.style.top = `${top / picture.height * 100}%`;
+  selectionOutline.style.width = `${(right - left) / picture.width * 100}%`;
+  selectionOutline.style.height = `${(bottom - top) / picture.height * 100}%`;
+}
+
 function renderPicture(now = performance.now()) {
   const solved = isSolved(order) && motions.size === 0;
   board.classList.toggle('solved', solved);
@@ -117,8 +129,15 @@ function renderPicture(now = performance.now()) {
     order.forEach((piece, index) => {
       if (index !== dragSource && !motions.has(piece)) paint(piece, cellPosition(index));
     });
-    for (const [piece, motion] of motions) paint(piece, movingPosition(motion, now));
+    const selectedPiece = order[selected];
+    for (const [piece, motion] of motions) {
+      if (piece !== selectedPiece) paint(piece, movingPosition(motion, now));
+    }
+    // Keep the outlined crop on top so a tap on it still hits that piece where crops overlap.
+    const selectedMotion = motions.get(selectedPiece);
+    if (selectedMotion) paint(selectedPiece, movingPosition(selectedMotion, now));
   }
+  renderSelection();
 }
 
 new ResizeObserver(() => {
@@ -141,6 +160,8 @@ function select(index) {
   if (selected !== -1) buttons[selected].setAttribute('aria-pressed', 'false');
   selected = index;
   if (selected !== -1) buttons[selected].setAttribute('aria-pressed', 'true');
+  if (selected !== -1 && motions.has(order[selected])) renderPicture();
+  else selectionOutline.hidden = true;
 }
 
 function announce(message, language = '') {
