@@ -95,6 +95,7 @@ button:focus-visible {
 
 .play {
   --board-height: clamp(12rem, calc(100svh - 12.5rem), 35rem);
+  position: relative;
   display: grid;
   justify-items: center;
   align-content: start;
@@ -151,10 +152,43 @@ button:focus-visible {
 
 .cell.drag-source { background: #17272385; cursor: grabbing; }
 .board.solved .cell { box-shadow: none; cursor: default; }
-.board.solved { animation: settle .45s ease-out; }
 
-@keyframes settle {
-  40% { box-shadow: 0 0 0 .35rem #72948180, 0 .625rem 1.875rem #23382e24; }
+.board.celebrating #picture {
+  box-shadow: 0 0 0 .25rem #ffbf45, 0 0 1.25rem #ffad4570;
+  animation: photo-pop .7s ease-out;
+}
+
+@keyframes photo-pop {
+  28% { transform: scale(1.035); box-shadow: 0 0 0 .4rem #ffe39d, 0 0 2rem #ffa638c0; }
+  58% { transform: scale(.99); }
+}
+
+.confetti {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.confetti span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: .55rem;
+  height: .8rem;
+  border-radius: 2px;
+  background: var(--color);
+  box-shadow: 0 0 0 1px #23382e40;
+  animation: confetti-burst var(--duration) cubic-bezier(.13, .67, .4, 1) both;
+}
+
+.confetti span:nth-child(3n) { height: .55rem; border-radius: 50%; }
+
+@keyframes confetti-burst {
+  0% { transform: translate3d(0, 0, 0) scale(.25); }
+  70% { opacity: 1; }
+  100% { transform: translate3d(var(--x), var(--y), 0) rotate(var(--spin)); opacity: 0; }
 }
 
 .drag-preview {
@@ -179,9 +213,20 @@ button:focus-visible {
 }
 
 .status {
-  margin: .625rem 0 0;
-  color: var(--green);
-  font-weight: 650;
+  position: absolute;
+  inset-block-end: clamp(.45rem, 5%, 1.5rem);
+  z-index: 1;
+  max-width: 100%;
+  margin: 0;
+  padding: .4rem clamp(.75rem, 3vw, 1.25rem);
+  border: 2px solid #ffca64;
+  border-radius: 2rem;
+  background: #1d493a;
+  color: #fff7e3;
+  box-shadow: 0 .25rem .8rem #152e2c66;
+  font-size: clamp(1.25rem, 4vw, 1.8rem);
+  font-weight: 800;
+  pointer-events: none;
 }
 
 dialog {
@@ -232,5 +277,6 @@ video {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .board.solved { animation: none; }
+  .board.celebrating #picture { animation: none; }
+  .confetti { display: none; }
 }

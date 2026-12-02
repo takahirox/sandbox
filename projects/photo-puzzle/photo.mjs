@@ -3,6 +3,8 @@ const MAX_HEADER_BYTES = 1024 * 1024;
 const MAX_SOURCE_EDGE = 12_000;
 const MAX_SOURCE_PIXELS = 50_000_000;
 const MAX_BOARD_EDGE = 1536;
+// Allow for lossless RGBA plus PNG container and compression overhead.
+const MAX_SAVED_BYTES = 10 * 1024 * 1024;
 
 function matches(header, offset, bytes) {
   return bytes.every((byte, index) => header[offset + index] === byte);
@@ -64,17 +66,8 @@ export function copyPhoto(source, width, height) {
   return { canvas, ratio: width / height };
 }
 
-export async function loadPhoto(file) {
-  if (file.size > MAX_FILE_BYTES) throw new Error('This photo is over 24 MB. Choose a smaller copy.');
-  const header = new Uint8Array(await file.slice(0, MAX_HEADER_BYTES).arrayBuffer());
-  const [size, type] = inspectPhoto(header);
-  if (!size?.every(edge => edge > 0)) throw new Error('Choose a JPEG, PNG, or still WebP photo.');
-  const [width, height] = size;
-  if (Math.max(width, height) > MAX_SOURCE_EDGE || width * height > MAX_SOURCE_PIXELS) {
-    throw new Error('This photo is too large. Choose a smaller copy.');
-  }
-
-  const url = URL.createObjectURL(file.slice(0, file.size, type));
+async function decodePhoto(blob) {
+  const url = URL.createObjectURL(blob);
   const image = new Image();
   try {
     image.src = url;
@@ -86,5 +79,44 @@ export async function loadPhoto(file) {
   } finally {
     image.removeAttribute('src');
     URL.revokeObjectURL(url);
+  }
+}
+
+export async function loadPhoto(file) {
+  if (file.size > MAX_FILE_BYTES) throw new Error('This photo is over 24 MB. Choose a smaller copy.');
+  const header = new Uint8Array(await file.slice(0, MAX_HEADER_BYTES).arrayBuffer());
+  const [size, type] = inspectPhoto(header);
+  if (!size?.every(edge => edge > 0)) throw new Error('Choose a JPEG, PNG, or still WebP photo.');
+  const [width, height] = size;
+  if (Math.max(width, height) > MAX_SOURCE_EDGE || width * height > MAX_SOURCE_PIXELS) {
+    throw new Error('This photo is too large. Choose a smaller copy.');
+  }
+  return decodePhoto(file.slice(0, file.size, type));
+}
+
+export async function loadSavedPhoto(blob, ratio) {
+  if (!(blob instanceof Blob) || blob.type !== 'image/png' || blob.size > MAX_SAVED_BYTES) return;
+  if (!Number.isFinite(ratio) || ratio < 1 / MAX_SOURCE_EDGE || ratio > MAX_SOURCE_EDGE) return;
+  const header = new Uint8Array(await blob.slice(0, 24).arrayBuffer());
+  const [size, type] = inspectPhoto(header);
+  if (type !== 'image/png') return;
+  const [width, height] = size;
+  const edge = Math.max(width, height);
+  const expectedWidth = Math.max(1, edge * Math.min(1, ratio));
+  const expectedHeight = Math.max(1, edge * Math.min(1, 1 / ratio));
+  if (edge > MAX_BOARD_EDGE || Math.abs(width - expectedWidth) > .500001
+    || Math.abs(height - expectedHeight) > .500001) return;
+  const photo = await decodePhoto(blob);
+  if (photo.canvas.width !== width || photo.canvas.height !== height) return;
+  // Keep the original aspect ratio even where the normalized canvas rounded an edge.
+  return { ...photo, ratio, savedImage: blob };
+}
+
+export async function encodePhoto(canvas) {
+  try {
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    if (blob && blob.size <= MAX_SAVED_BYTES) return blob;
+  } catch {
+    // Play remains available if the browser cannot serialize the canvas.
   }
 }
