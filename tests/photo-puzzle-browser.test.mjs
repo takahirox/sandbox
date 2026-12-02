@@ -41,19 +41,20 @@ after(async () => {
 
 async function open(t, { options, init, unavailable = [] } = {}) {
   const context = await browser.newContext({ reducedMotion: 'reduce', serviceWorkers: 'block', ...options });
-  const page = await context.newPage();
-  page.setDefaultTimeout(5000);
   const unexpected = [];
   const assets = ['', 'style.css', 'app.mjs', 'puzzle.mjs', 'photo.mjs', 'progress.mjs', 'sample.webp'];
   t.after(async () => {
     await context.close();
     assert.deepEqual(unexpected, []);
   });
-  page.on('pageerror', error => unexpected.push(error.message));
-  page.on('console', message => {
-    if (message.type() === 'error' && !message.text().startsWith('Failed to load resource:')) {
-      unexpected.push(message.text());
-    }
+  context.on('page', page => {
+    page.setDefaultTimeout(5000);
+    page.on('pageerror', error => unexpected.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error' && !message.text().startsWith('Failed to load resource:')) {
+        unexpected.push(message.text());
+      }
+    });
   });
   await context.route('**/*', route => {
     const request = route.request();
@@ -68,7 +69,7 @@ async function open(t, { options, init, unavailable = [] } = {}) {
     unexpected.push('WebSocket');
     socket.close();
   });
-  await page.addInitScript(unavailable => {
+  await context.addInitScript(unavailable => {
     let seed = 72;
     Math.random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
     window.photoURLs = [];
@@ -109,6 +110,7 @@ async function open(t, { options, init, unavailable = [] } = {}) {
       }
     };
   }, unavailable);
+  const page = await context.newPage();
   if (init) await page.addInitScript(init);
   await page.goto(preview.origin + project);
   await board(page).waitFor();
@@ -190,6 +192,16 @@ async function waitForSave(page, pieces, ratio = null) {
     const saved = await window.puzzleSave();
     return saved?.ratio === ratio && saved.order.every((piece, index) => piece === pieces[index]);
   }, { pieces, ratio });
+}
+
+async function holdNextEncode(page) {
+  await page.evaluate(() => {
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (callback, ...options) {
+      HTMLCanvasElement.prototype.toBlob = encode;
+      encode.call(this, blob => { window.releaseEncode = () => callback(blob); }, ...options);
+    };
+  });
 }
 
 async function reloadPuzzle(page) {
@@ -486,7 +498,7 @@ test('mobile reload restores exact photo pixels, orientation and order, and Use 
       dimensions: [header.getUint32(16), header.getUint32(20)], exif: chunks.includes('eXIf'),
     };
   });
-  assert.deepEqual(stored.keys, ['image', 'order', 'ratio', 'tab', 'version']);
+  assert.deepEqual(stored.keys, ['image', 'order', 'ratio', 'saveId', 'tab', 'version']);
   assert.equal(stored.version, 1);
   assert.equal(stored.type, 'image/png');
   assert.equal(stored.exif, false);
@@ -549,13 +561,7 @@ test('mobile reload restores exact photo pixels, orientation and order, and Use 
 
 test('a delayed photo save or restore cannot replace the newest photo and tile order', async t => {
   const { page } = await open(t);
-  await page.evaluate(() => {
-    const encode = HTMLCanvasElement.prototype.toBlob;
-    HTMLCanvasElement.prototype.toBlob = function (callback, ...options) {
-      HTMLCanvasElement.prototype.toBlob = encode;
-      encode.call(this, blob => { window.releaseEncode = () => callback(blob); }, ...options);
-    };
-  });
+  await holdNextEncode(page);
   await chooseFile(page, choose(page), await fixture(page, 405, 273));
   await page.waitForFunction(() => window.releaseEncode);
   await chooseFile(page, choose(page), await fixture(page, 273, 405));
@@ -593,6 +599,36 @@ test('a delayed photo save or restore cannot replace the newest photo and tile o
   await board(page).waitFor();
   assert.deepEqual(await order(page), newest);
   assert.equal(await pixels(page), newestPixels);
+});
+
+test('an older photo encode in another tab cannot overwrite the newer round', async t => {
+  const { context, page: older } = await open(t);
+  await waitForSave(older, await order(older));
+  await holdNextEncode(older);
+  await chooseFile(older, choose(older), await fixture(older, 405, 273));
+  await older.waitForFunction(() => window.releaseEncode);
+
+  const newer = await context.newPage();
+  await newer.goto(preview.origin + project);
+  await board(newer).waitFor();
+  await chooseFile(newer, choose(newer), await fixture(newer, 273, 405));
+  const initial = await order(newer);
+  await reorder(newer).click();
+  const shuffled = await order(newer);
+  assert.notDeepEqual(shuffled, initial);
+  const expectedPhoto = await pixels(newer);
+  await waitForSave(newer, shuffled, 273 / 405);
+
+  await older.evaluate(async () => {
+    window.releaseEncode();
+    // Let the encode's promise callbacks queue any write before reading the shared store.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await window.puzzleSave();
+  });
+  await reloadPuzzle(newer);
+  await assertFit(newer, 273 / 405);
+  assert.deepEqual(await order(newer), shuffled);
+  assert.equal(await pixels(newer), expectedPhoto);
 });
 
 test('corrupt saved progress and images fall back to a fresh playable sample', async t => {

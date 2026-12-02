@@ -62,15 +62,18 @@ device after a photo change, shuffle, or tile swap. The project keeps one active
 IndexedDB record per browser origin. A tab marker in `sessionStorage` lets the
 same tab restore that record after a reload. Opening a separate tab shows the
 sample and leaves the existing save in place until someone plays in that tab.
-A browser that duplicates a tab's session may also copy its marker.
+A browser that duplicates a tab's session may also copy its marker. A single
+IndexedDB marker orders pending saves across tabs so a slower photo encode
+cannot overwrite a newer round.
 
-The record contains a version, the tab marker, the nine tile positions, and,
-for a custom photo, its aspect ratio and a lossless PNG made from the oriented
-board image. The PNG is limited to a 1536 px edge and 10 MiB. Solved state comes
-from the tile order. The original file, its name and EXIF, drag state, and
-camera stream stay out of storage. Choosing or taking another photo overwrites
-the saved round. **Use sample** replaces it with sample progress and removes
-the custom PNG. The gallery always uses its own fixed sample round.
+The record contains a version, a tab marker, nine tile positions, and a save ID
+for rounds updated by the player. For a custom photo, it also contains the aspect
+ratio and a lossless PNG made from the oriented board image. The PNG is limited
+to a 1536 px edge and 10 MiB. Solved state comes from the tile order. The original
+file, its name and EXIF, drag state, and camera stream stay out of storage.
+Choosing or taking another photo overwrites the saved round. **Use sample**
+replaces it with sample progress and removes the custom PNG. The gallery always
+uses its own fixed sample round.
 
 Progress stays local to the browser. Closing a tab may leave its record on disk
 until the next saved round or until site data is cleared. If the browser blocks

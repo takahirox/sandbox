@@ -166,13 +166,11 @@ function installPhoto(nextPhoto, nextOrder) {
   useSample.hidden = photo.savedImage === null;
 }
 
-async function saveProgress(initialize = false) {
+function saveProgress(initialize = false) {
   if (!progress) return;
   const request = ++saveRequest;
   const isCurrent = () => request === saveRequest;
-  const image = await photo.savedImage;
-  if (image === undefined || !isCurrent()) return;
-  await progress.write({ order: [...order], ratio: image ? photo.ratio : null, image }, isCurrent, initialize);
+  progress.write({ order: [...order], ratio: photo.ratio, image: photo.savedImage }, isCurrent, initialize);
 }
 
 function startPhoto(nextPhoto, message) {
