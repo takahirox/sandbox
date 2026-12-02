@@ -34,13 +34,15 @@
     </header>
 
     <section class="play" aria-label="Photo puzzle">
+      <div class="completion">
+        <p id="status" class="sr-only" role="status"></p>
+      </div>
       <div id="board" class="board" role="group" aria-label="3 by 3 puzzle" aria-describedby="instructions" hidden>
         <canvas id="picture" aria-hidden="true"></canvas>
         <div id="cells" class="cells"></div>
-        <div id="confetti" class="confetti" aria-hidden="true"></div>
       </div>
+      <div id="confetti" class="confetti" aria-hidden="true"></div>
       <p id="instructions" class="sr-only">Drag a piece, or select two cells to swap them. Use the arrow keys to move between cells and Enter or Space to select.</p>
-      <p id="status" class="sr-only" role="status"></p>
     </section>
     <canvas id="drag-preview" class="drag-preview" aria-hidden="true" hidden></canvas>
 
