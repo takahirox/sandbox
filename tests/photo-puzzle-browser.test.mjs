@@ -24,6 +24,8 @@ const choose = page => page.getByRole('button', { name: 'Choose photo', exact: t
 const sample = page => page.getByRole('button', { name: 'Use sample', exact: true });
 const banner = page => page.locator('#status.status');
 const confetti = page => page.locator('#confetti span');
+const highlighted = page => page.locator('.cell.just-correct').evaluateAll(buttons =>
+  buttons.map(button => Number(button.dataset.position)));
 const pixels = page => picture(page).evaluate(canvas => canvas.toDataURL());
 const order = page => cells(page).evaluateAll(buttons =>
   buttons.map(button => Number(button.getAttribute('aria-label').split(' ').at(-1)) - 1));
@@ -142,13 +144,14 @@ function withSwap(pieces, first, second) {
   return pieces.map((piece, index) => index === first ? pieces[second] : index === second ? pieces[first] : piece);
 }
 
-async function fixture(page, width, height, subtype = 'png', rotate = false) {
-  const encoded = await page.evaluate(({ width, height, palette, subtype }) => {
+async function fixture(page, width, height, { subtype = 'png', rotate = false, transparent = [] } = {}) {
+  const encoded = await page.evaluate(({ width, height, palette, subtype, transparent }) => {
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     const context = canvas.getContext('2d');
     palette.forEach((color, index) => {
+      if (transparent.includes(index)) return;
       const column = index % 3;
       const row = Math.floor(index / 3);
       const x = Math.round(column * width / 3);
@@ -157,7 +160,7 @@ async function fixture(page, width, height, subtype = 'png', rotate = false) {
       context.fillRect(x, y, Math.round((column + 1) * width / 3) - x, Math.round((row + 1) * height / 3) - y);
     });
     return canvas.toDataURL('image/' + subtype, .95).split(',')[1];
-  }, { width, height, palette, subtype });
+  }, { width, height, palette, subtype, transparent });
   let buffer = Buffer.from(encoded, 'base64');
   if (rotate) {
     // JPEG APP1 with an EXIF orientation of 6 (a 90° clockwise rotation).
@@ -171,27 +174,101 @@ async function chooseFile(page, control, file) {
   const chooser = page.waitForEvent('filechooser');
   await control.click();
   await (await chooser).setFiles(file);
-  await page.waitForFunction(() => !document.querySelector('#choose').disabled);
+  await page.waitForFunction(() => !document.querySelector('#choose').disabled, null, { polling: 25 });
 }
 
-async function solve(page) {
+async function solve(page, activate = cell => cell.click()) {
   const pieces = await order(page);
   for (const index of identity) {
     const from = pieces.indexOf(index);
     if (from === index) continue;
-    await cells(page).nth(index).click();
-    await cells(page).nth(from).click();
+    await activate(cells(page).nth(index));
+    await activate(cells(page).nth(from));
     [pieces[index], pieces[from]] = [pieces[from], pieces[index]];
   }
   assert.deepEqual(await order(page), identity);
-  assert.equal(await banner(page).textContent(), 'Congratulations!');
+  await assertBanner(page);
+}
+
+async function assertBanner(page, previousBoard) {
+  assert.equal(await banner(page).textContent(), 'おめでとう！');
+  assert.equal(await banner(page).getAttribute('lang'), 'ja');
+  assert.equal(await banner(page).getAttribute('role'), 'status');
+  const box = await banner(page).boundingBox();
+  const puzzle = await board(page).boundingBox();
+  const controls = await page.locator('header .controls').boundingBox();
+  const { width, height } = page.viewportSize();
+  assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height);
+  assert.ok(box.y + box.height <= puzzle.y, 'The message is above the photo');
+  assert.ok(controls.y + controls.height <= box.y || controls.x + controls.width <= box.x,
+    'The message is clear of the controls');
+  if (previousBoard) assert.deepEqual(puzzle, previousBoard);
+}
+
+function trackSwaps() {
+  // Step the app's animation clock explicitly and record what each canvas frame actually draws.
+  let now = performance.now();
+  let id = 0;
+  const frames = new Map();
+  performance.now = () => now;
+  window.requestAnimationFrame = callback => {
+    frames.set(++id, callback);
+    return id;
+  };
+  window.cancelAnimationFrame = id => frames.delete(id);
+  window.stepSwaps = elapsed => {
+    now += elapsed;
+    const callbacks = [...frames.values()];
+    frames.clear();
+    for (const callback of callbacks) callback(now);
+    return frames.size;
+  };
+  const context = CanvasRenderingContext2D.prototype;
+  const { clearRect, drawImage } = context;
+  context.clearRect = function (...args) {
+    if (this.canvas.id === 'picture') window.drawnPieces = [];
+    clearRect.apply(this, args);
+  };
+  context.drawImage = function (source, ...args) {
+    if (args.length === 8 && this.canvas.id === 'drag-preview') {
+      const [sx, sy, sw, sh] = args;
+      window.draggedPiece = Math.round(sx / sw) + 3 * Math.round(sy / sh);
+    } else if (args.length === 8 && this.canvas.id === 'picture') {
+      const [sx, sy, sw, sh, dx, dy, dw, dh] = args;
+      const w = this.canvas.width / 3;
+      const h = this.canvas.height / 3;
+      window.drawnPieces.push({
+        piece: Math.round(sx / sw) + 3 * Math.round(sy / sh),
+        x: (dx - (w - dw) / 2) / w,
+        y: (dy - (h - dh) / 2) / h,
+      });
+    }
+    drawImage.call(this, source, ...args);
+  };
+}
+
+const stepSwaps = (page, ms) => page.evaluate(ms => window.stepSwaps(ms), ms);
+
+async function clickSwap(page, first, second) {
+  await cells(page).nth(first).click();
+  await cells(page).nth(second).click();
+}
+
+async function piecePositions(page, pieces) {
+  const drawn = await page.evaluate(() => window.drawnPieces);
+  assert.equal(drawn.length, 9);
+  assert.deepEqual(drawn.map(({ piece }) => piece).sort(), identity, 'Every image crop is drawn exactly once');
+  return pieces.map(piece => {
+    const { x, y } = drawn.find(item => item.piece === piece);
+    return [x, y];
+  });
 }
 
 async function waitForSave(page, pieces, ratio = null) {
   await page.waitForFunction(async ({ pieces, ratio }) => {
     const saved = await window.puzzleSave();
     return saved?.ratio === ratio && saved.order.every((piece, index) => piece === pieces[index]);
-  }, { pieces, ratio });
+  }, { pieces, ratio }, { polling: 25 });
 }
 
 async function holdNextEncode(page) {
@@ -245,6 +322,7 @@ test('gallery preview is inert, deterministic, and does not touch either camera 
   assert.deepEqual(await page.evaluate(() => window.photoURLs), []);
   assert.deepEqual(await page.evaluate(() => window.storageAccess), []);
   assert.equal(await confetti(page).count(), 0);
+  assert.deepEqual(await highlighted(page), []);
   await reloadPuzzle(page);
   assert.deepEqual(await order(page), pieces);
   assert.deepEqual(await page.evaluate(() => window.storageAccess), []);
@@ -288,7 +366,9 @@ test('desktop mouse drag, outside drop, keyboard selection, completion and reshu
   await page.keyboard.press('Space');
   assert.deepEqual(await order(page), withSwap(dragged, 1, 4));
 
+  const previousBoard = await board(page).boundingBox();
   await solve(page);
+  await assertBanner(page, previousBoard);
   assert.equal(await page.locator('.cell[tabindex="0"]').count(), 0);
   assert.deepEqual(await board(page).evaluate(node => [
     getComputedStyle(node.querySelector('#picture')).animationName,
@@ -305,36 +385,63 @@ test('desktop mouse drag, outside drop, keyboard selection, completion and reshu
 });
 
 test('mobile touch drag, cancel, outside drop, tapping, and scrolling outside the board', async t => {
-  const { page, context } = await open(t, { options: mobile });
+  const { page, context } = await open(t, {
+    options: { ...mobile, reducedMotion: 'no-preference' }, init: trackSwaps,
+  });
   await assertFit(page, 900 / 720);
   const cdp = await context.newCDPSession(page);
   const touch = (type, point) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
   const original = await order(page);
   const first = await center(cells(page).first());
   const last = await center(cells(page).last());
+  const target = { x: last.x + 15, y: last.y };
   await touch('touchStart', first);
   await touch('touchMove', last);
   assert.equal(await page.locator('#drag-preview').isVisible(), true);
   await touch('touchCancel');
   assert.equal(await page.locator('#drag-preview').isVisible(), false);
   assert.deepEqual(await order(page), original);
+  assert.equal(await stepSwaps(page, 500), 0);
 
   await touch('touchStart', first);
   await touch('touchMove', { x: 2, y: 2 });
   await touch('touchEnd');
   assert.deepEqual(await order(page), original);
+  assert.equal(await stepSwaps(page, 500), 0);
 
   await touch('touchStart', first);
-  await touch('touchMove', last);
+  await touch('touchMove', target);
+  const preview = await page.locator('#drag-preview').boundingBox();
+  const bounds = await board(page).boundingBox();
+  assert.equal(await page.evaluate(piece => window.drawnPieces.some(draw => draw.piece === piece), original[0]), false);
   await touch('touchEnd');
   const dragged = withSwap(original, 0, 8);
   assert.deepEqual(await order(page), dragged);
+  assert.equal(await page.locator('#drag-preview').isVisible(), false);
   assert.equal(await page.evaluate(() => scrollY), 0);
+  const [dragOrigin, displacedOrigin] = await piecePositions(page, [original[0], original[8]]);
+  assert.ok(Math.abs(dragOrigin[0] - (preview.x - bounds.x) * 3 / bounds.width) < .01);
+  assert.ok(Math.abs(dragOrigin[1] - (preview.y - bounds.y) * 3 / bounds.height) < .01);
+  assert.deepEqual(displacedOrigin, [2, 2]);
+  assert.equal(await stepSwaps(page, 64), 1);
+  const [settling, displaced] = await piecePositions(page, [original[0], original[8]]);
+  assert.ok(settling[0] < dragOrigin[0] && settling[0] > 2);
+  assert.ok(settling[1] > dragOrigin[1] && settling[1] < 2);
+  assert.ok(displaced.every(coordinate => coordinate > 0 && coordinate < 2));
+  assert.equal(await stepSwaps(page, 500), 0);
+  assert.deepEqual(await piecePositions(page, [original[0], original[8]]), [[2, 2], [0, 0]]);
 
   await cells(page).nth(2).tap();
   assert.equal(await cells(page).nth(2).getAttribute('aria-pressed'), 'true');
   await cells(page).nth(6).tap();
   assert.deepEqual(await order(page), withSwap(dragged, 2, 6));
+  assert.deepEqual(await piecePositions(page, [dragged[2], dragged[6]]), [[2, 0], [0, 2]]);
+  assert.equal(await stepSwaps(page, 64), 1);
+  for (const position of await piecePositions(page, [dragged[2], dragged[6]])) {
+    assert.ok(position.every(coordinate => coordinate > 0 && coordinate < 2));
+  }
+  assert.equal(await stepSwaps(page, 500), 0);
+  assert.deepEqual(await piecePositions(page, [dragged[2], dragged[6]]), [[0, 2], [2, 0]]);
 
   await page.setViewportSize({ width: 320, height: 480 });
   await assertFit(page, 900 / 720);
@@ -344,7 +451,304 @@ test('mobile touch drag, cancel, outside drop, tapping, and scrolling outside th
   await touch('touchStart', { x: 2, y: 300 });
   await touch('touchMove', { x: 2, y: 130 });
   await touch('touchEnd');
-  await page.waitForFunction(() => scrollY > 0);
+  await page.waitForFunction(() => scrollY > 0, null, { polling: 25 });
+});
+
+test('keyboard swaps animate across the board and rapid swaps retarget the same image crops', async t => {
+  const { page } = await open(t, { options: { reducedMotion: 'no-preference' }, init: trackSwaps });
+  const original = await order(page);
+  const replacement = await fixture(page, 273, 405);
+  const moving = [original[0], original[8], original[4]];
+  await cells(page).first().focus();
+  await page.keyboard.press('Enter');
+  await cells(page).last().focus();
+  await page.keyboard.press('Space');
+  const firstSwap = withSwap(original, 0, 8);
+  assert.deepEqual(await order(page), firstSwap);
+  assert.deepEqual(await piecePositions(page, moving), [[0, 0], [2, 2], [1, 1]]);
+  assert.equal(await stepSwaps(page, 50), 1);
+  const midway = await piecePositions(page, moving);
+  assert.ok(midway[0].every(coordinate => coordinate > 0 && coordinate < 2));
+  assert.ok(midway[1].every(coordinate => coordinate > 0 && coordinate < 2));
+
+  await cells(page).nth(8).press('Enter');
+  await cells(page).nth(4).press('Space');
+  const rapid = withSwap(firstSwap, 8, 4);
+  assert.deepEqual(await order(page), rapid);
+  assert.deepEqual(await piecePositions(page, moving), midway);
+  await page.setViewportSize({ width: 740, height: 360 });
+  await assertFit(page, 900 / 720);
+  assert.deepEqual(await order(page), rapid);
+  assert.equal(await stepSwaps(page, 500), 0);
+  assert.deepEqual(await piecePositions(page, moving), [[1, 1], [0, 0], [2, 2]]);
+  await waitForSave(page, rapid);
+
+  await clickSwap(page, 2, 6);
+  await reorder(page).click();
+  const shuffled = await order(page);
+  assert.notDeepEqual(shuffled, withSwap(rapid, 2, 6));
+  assert.equal(await stepSwaps(page, 500), 0);
+  assert.deepEqual(await highlighted(page), []);
+
+  await clickSwap(page, 0, 8);
+  const picker = page.waitForEvent('filechooser');
+  await choose(page).click();
+  await (await picker).setFiles(replacement);
+  await page.waitForFunction(() => !document.querySelector('#choose').disabled, null, { polling: 25 });
+  assert.equal(await stepSwaps(page, 500), 0);
+  assert.deepEqual(await highlighted(page), []);
+  await assertColors(page, await order(page));
+
+  const beforeHide = await order(page);
+  await clickSwap(page, 1, 7);
+  const afterHide = withSwap(beforeHide, 1, 7);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  assert.equal(await stepSwaps(page, 500), 0);
+  assert.deepEqual(await highlighted(page), []);
+  assert.deepEqual(await order(page), afterHide);
+  await assertColors(page, afterHide);
+  await waitForSave(page, afterHide, 273 / 405);
+  await reloadPuzzle(page);
+  assert.deepEqual(await order(page), afterHide);
+  assert.deepEqual(await highlighted(page), []);
+});
+
+test('a rapid drag grabs the crop visible under the pointer during an exchange', async t => {
+  const { page } = await open(t, { options: { reducedMotion: 'no-preference' }, init: trackSwaps });
+  const start = await order(page);
+  const first = await center(cells(page).first());
+  const target = await center(cells(page).nth(4));
+
+  await clickSwap(page, 0, 8);
+  await stepSwaps(page, 12);
+  await page.mouse.move(first.x, first.y);
+  await page.mouse.down();
+  await page.mouse.move(target.x, target.y);
+  assert.equal(await page.locator('#drag-preview').isVisible(), true);
+  assert.equal(await page.evaluate(() => window.draggedPiece), start[0]);
+  assert.deepEqual(await page.evaluate(() => window.drawnPieces.map(({ piece }) => piece).sort()),
+    identity.filter(piece => piece !== start[0]));
+  await page.mouse.up();
+
+  const exchanged = withSwap(withSwap(start, 0, 8), 8, 4);
+  assert.deepEqual(await order(page), exchanged);
+  assert.equal(await stepSwaps(page, 500), 0);
+  assert.deepEqual(await piecePositions(page, [start[0], start[4], start[8]]), [[1, 1], [2, 2], [0, 0]]);
+  await waitForSave(page, exchanged);
+});
+
+test('a rapid tap selects the visible crop and ignores a corner once it is empty', async t => {
+  const { page } = await open(t, { options: { ...mobile, reducedMotion: 'no-preference' }, init: trackSwaps });
+  const start = await order(page);
+  const first = cells(page).first();
+  const last = cells(page).last();
+
+  await first.tap();
+  await last.tap();
+  const exchanged = withSwap(start, 0, 8);
+  assert.deepEqual(await order(page), exchanged);
+
+  await stepSwaps(page, 12);
+  await first.tap();
+  assert.equal(await last.getAttribute('aria-pressed'), 'true');
+  assert.equal(await first.getAttribute('aria-pressed'), 'false');
+
+  await stepSwaps(page, 38);
+  await first.tap();
+  assert.equal(await last.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await order(page), exchanged);
+
+  await cells(page).nth(2).tap();
+  const retargeted = withSwap(exchanged, 8, 2);
+  assert.deepEqual(await order(page), retargeted);
+  assert.equal(await stepSwaps(page, 500), 0);
+  assert.deepEqual(await piecePositions(page, [start[0], start[2], start[8]]), [[2, 0], [2, 2], [0, 0]]);
+  await waitForSave(page, retargeted);
+});
+
+test('rapid touch input hits visible crops through a transparent moving tile', async t => {
+  const { page, context } = await open(t, {
+    options: { ...mobile, reducedMotion: 'no-preference' }, init: trackSwaps,
+  });
+  const start = [8, 1, 0, 3, 4, 5, 6, 7, 2];
+  await chooseFile(page, choose(page), await fixture(page, 270, 270, { transparent: [8] }));
+  await waitForSave(page, await order(page), 1);
+  await page.evaluate(order => window.puzzleSave(saved => ({ ...saved, order })), start);
+  await reloadPuzzle(page);
+
+  const first = cells(page).first();
+  const last = cells(page).last();
+  await first.tap();
+  assert.equal(await first.getAttribute('aria-pressed'), 'true', 'A clear tile remains selectable in its cell');
+  await last.tap();
+  const exchanged = withSwap(start, 0, 8);
+  assert.deepEqual(await order(page), exchanged);
+
+  await stepSwaps(page, 12);
+  await first.tap();
+  assert.equal(await last.getAttribute('aria-pressed'), 'true', 'A clear moving tile can be selected over an empty cell');
+  await first.tap();
+  assert.equal(await last.getAttribute('aria-pressed'), 'false');
+
+  const middle = cells(page).nth(4);
+  await stepSwaps(page, 13);
+  const { x, y, width, height } = await middle.boundingBox();
+  const stationary = { x: Math.round(x + width / 4), y: Math.round(y + height / 4) };
+  await page.touchscreen.tap(stationary.x, stationary.y);
+  assert.equal(await middle.getAttribute('aria-pressed'), 'true', 'A stationary tile can be selected through the clear crop');
+  await page.touchscreen.tap(stationary.x, stationary.y);
+  assert.equal(await middle.getAttribute('aria-pressed'), 'false');
+
+  await stepSwaps(page, 18);
+  const point = await center(middle);
+  const color = await picture(page).evaluate((canvas, { x, y }) => {
+    const bounds = canvas.getBoundingClientRect();
+    const pixelX = Math.floor((x - bounds.left) * canvas.width / bounds.width);
+    const pixelY = Math.floor((y - bounds.top) * canvas.height / bounds.height);
+    return Array.from(canvas.getContext('2d').getImageData(pixelX, pixelY, 1, 1).data);
+  }, point);
+  assert.deepEqual(color, [...palette[2], 255], 'The lower blue crop is visible at the crossing');
+  await page.touchscreen.tap(point.x, point.y);
+  assert.equal(await first.getAttribute('aria-pressed'), 'true', 'The tap selects the blue crop');
+  await page.touchscreen.tap(point.x, point.y);
+  assert.equal(await first.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(await order(page), exchanged);
+
+  const cdp = await context.newCDPSession(page);
+  const target = await center(cells(page).nth(2));
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [target] });
+  assert.equal(await page.locator('#drag-preview').isVisible(), true);
+  assert.equal(await page.evaluate(() => window.draggedPiece), 2);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await stepSwaps(page, 210);
+  const retargeted = withSwap(exchanged, 0, 2);
+  assert.deepEqual(await order(page), retargeted);
+  await waitForSave(page, retargeted, 1);
+});
+
+test('the selection outline follows a moving crop and tapping it again clears selection', async t => {
+  const { page } = await open(t, { options: { ...mobile, reducedMotion: 'no-preference' }, init: trackSwaps });
+  const start = await order(page);
+  const first = cells(page).first();
+  const last = cells(page).last();
+  const outline = page.locator('#selection-outline');
+
+  await first.tap();
+  await last.tap();
+  const exchanged = withSwap(start, 0, 8);
+  await stepSwaps(page, 12);
+  await last.tap();
+  assert.equal(await first.getAttribute('aria-pressed'), 'true');
+  assert.equal(await first.evaluate(cell => getComputedStyle(cell).outlineStyle), 'none');
+
+  async function assertOutlineFollowsCrop() {
+    const [[x, y]] = await piecePositions(page, [start[8]]);
+    const photo = await picture(page).boundingBox();
+    const box = await outline.boundingBox();
+    assert.ok(box, 'The moving selection has a visible outline');
+    assert.ok(Math.abs(box.x - (photo.x + x * photo.width / 3)) < 1);
+    assert.ok(Math.abs(box.y - (photo.y + y * photo.height / 3)) < 1);
+    assert.ok(Math.abs(box.width - photo.width / 3) < 1);
+    assert.ok(Math.abs(box.height - photo.height / 3) < 1);
+  }
+
+  await assertOutlineFollowsCrop();
+  // The opposite crops overlap midway. The outlined tile should still be the one a tap hits.
+  await stepSwaps(page, 31);
+  await assertOutlineFollowsCrop();
+  const point = await center(outline);
+  await page.touchscreen.tap(point.x, point.y);
+  assert.equal(await first.getAttribute('aria-pressed'), 'false');
+  assert.equal(await outline.isVisible(), false);
+  assert.deepEqual(await order(page), exchanged);
+
+  await page.touchscreen.tap(point.x, point.y);
+  assert.equal(await first.getAttribute('aria-pressed'), 'true');
+  assert.equal(await stepSwaps(page, 500), 0);
+  assert.equal(await outline.isVisible(), false);
+  assert.equal(await first.evaluate(cell => getComputedStyle(cell).outlineStyle), 'solid');
+  await first.tap();
+  assert.equal(await first.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(await order(page), exchanged);
+  await waitForSave(page, exchanged);
+});
+
+test('canceling a rapid drag preserves the grabbed crop’s pending correctness feedback', async t => {
+  const { page } = await open(t, { options: { reducedMotion: 'no-preference' }, init: trackSwaps });
+  const start = [1, 2, 0, 4, 3, 5, 6, 7, 8];
+  await waitForSave(page, await order(page));
+  await page.evaluate(order => window.puzzleSave(saved => ({ ...saved, order })), start);
+  await reloadPuzzle(page);
+  const first = await center(cells(page).first());
+
+  await clickSwap(page, 0, 2);
+  assert.equal(await stepSwaps(page, 100), 1);
+  await page.mouse.move(first.x, first.y);
+  await page.mouse.down();
+  await page.mouse.move(2, 2);
+  assert.equal(await page.locator('#drag-preview').isVisible(), true);
+  assert.equal(await page.evaluate(() => window.draggedPiece), 0);
+  assert.equal(await stepSwaps(page, 500), 0);
+  assert.deepEqual(await highlighted(page), []);
+  await page.mouse.up();
+
+  const exchanged = withSwap(start, 0, 2);
+  assert.deepEqual(await order(page), exchanged);
+  assert.equal(await page.locator('#drag-preview').isVisible(), false);
+  assert.deepEqual(await piecePositions(page, [0, 1]), [[0, 0], [2, 0]]);
+  assert.deepEqual(await highlighted(page), [0]);
+  await page.locator('.cell.just-correct').waitFor({ state: 'detached' });
+  await waitForSave(page, exchanged);
+});
+
+test('correctness feedback follows arrival, clears when moved, and is static with reduced motion', async t => {
+  const { page } = await open(t, { options: { reducedMotion: 'no-preference' }, init: trackSwaps });
+  const start = [1, 2, 0, 4, 3, 5, 6, 7, 8];
+  assert.deepEqual(await highlighted(page), []);
+  await waitForSave(page, await order(page));
+  await page.evaluate(order => window.puzzleSave(saved => ({ ...saved, order })), start);
+  await reloadPuzzle(page);
+  assert.deepEqual(await order(page), start);
+  assert.deepEqual(await highlighted(page), []);
+
+  await clickSwap(page, 0, 2);
+  assert.deepEqual(await order(page), withSwap(start, 0, 2));
+  assert.equal(await stepSwaps(page, 80), 1);
+  assert.deepEqual(await highlighted(page), []);
+  assert.equal(await stepSwaps(page, 500), 0);
+  assert.deepEqual(await highlighted(page), [0]);
+  assert.equal(await cells(page).first().evaluate(cell => getComputedStyle(cell, '::after').animationName), 'correct-piece');
+
+  await clickSwap(page, 0, 7);
+  assert.deepEqual(await highlighted(page), []);
+  assert.equal(await stepSwaps(page, 500), 0);
+  assert.deepEqual(await highlighted(page), []);
+  await clickSwap(page, 0, 7);
+  assert.equal(await stepSwaps(page, 500), 0);
+  assert.deepEqual(await highlighted(page), [0, 7]);
+  await page.locator('.cell.just-correct').first().waitFor({ state: 'detached' });
+  assert.deepEqual(await highlighted(page), []);
+
+  await clickSwap(page, 3, 4);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.waitForFunction(() => document.querySelector('.cell[data-position="3"].just-correct'), null, { polling: 25 });
+  assert.equal(await stepSwaps(page, 500), 0);
+  assert.deepEqual(await highlighted(page), [3, 4]);
+  await page.locator('.cell.just-correct').first().waitFor({ state: 'detached' });
+
+  await clickSwap(page, 1, 2);
+  assert.deepEqual(await order(page), identity);
+  assert.equal(await stepSwaps(page, 0), 0);
+  assert.deepEqual(await highlighted(page), [1, 2]);
+  assert.deepEqual(await cells(page).nth(1).evaluate(cell => {
+    const style = getComputedStyle(cell, '::after');
+    return [style.animationName, style.opacity, style.borderTopWidth];
+  }), ['none', '1', '3px']);
+  await assertBanner(page);
+  assert.equal(await confetti(page).count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.drawnPieces), [], 'Solved photo is drawn as one image');
+  await page.locator('.cell.just-correct').first().waitFor({ state: 'detached' });
 });
 
 test('mobile native capture and file selection reconstruct EXIF portrait and landscape fixtures', async t => {
@@ -355,7 +759,7 @@ test('mobile native capture and file selection reconstruct EXIF portrait and lan
     },
   });
   const landscape = await fixture(page, 405, 273);
-  const portrait = await fixture(page, 405, 273, 'jpeg', true);
+  const portrait = await fixture(page, 405, 273, { subtype: 'jpeg', rotate: true });
   const chooser = page.waitForEvent('filechooser');
   await camera(page).tap();
   const native = await chooser;
@@ -394,33 +798,56 @@ test('mobile native capture and file selection reconstruct EXIF portrait and lan
   assert.equal(await banner(page).count(), 0);
 });
 
-test('mobile completion celebrates once per round and clears without intercepting controls', async t => {
+test('portrait and landscape completion show falling confetti once per round and leave controls usable', async t => {
   const { page } = await open(t, {
     options: { ...mobile, reducedMotion: 'no-preference' },
     init: () => {
-      window.photoPops = 0;
+      window.confettiFalls = 0;
       document.addEventListener('animationstart', event => {
-        if (event.animationName === 'photo-pop') window.photoPops++;
+        if (event.animationName === 'confetti-fall' && event.target === event.target.parentElement.firstElementChild) {
+          window.confettiFalls++;
+        }
       });
     },
   });
-  const assertBurst = async count => {
-    await page.waitForFunction(count => window.photoPops === count, count);
+  const solveRound = () => solve(page, cell => cell.press('Enter'));
+  const assertFall = async count => {
+    await page.waitForFunction(count => window.confettiFalls === count, count);
     assert.equal(await confetti(page).count(), 36);
-    assert.deepEqual(await confetti(page).first().evaluate(particle => {
+    const { style, early, late, playTop, boardTop } = await confetti(page).first().evaluate(particle => {
       const style = getComputedStyle(particle);
-      return [style.animationName, style.pointerEvents];
-    }), ['confetti-burst', 'none']);
+      const [animation] = particle.getAnimations();
+      const duration = animation.effect.getTiming().duration;
+      const positionAt = fraction => {
+        animation.currentTime = duration * fraction;
+        const bounds = particle.getBoundingClientRect();
+        const matrix = new DOMMatrixReadOnly(style.transform);
+        return { y: bounds.y + bounds.height / 2, drift: matrix.m41, tilt: matrix.m12 };
+      };
+      return {
+        style: [style.animationName, style.pointerEvents], early: positionAt(.1), late: positionAt(.65),
+        playTop: particle.parentElement.getBoundingClientRect().top,
+        boardTop: document.querySelector('#board').getBoundingClientRect().top,
+      };
+    });
+    assert.deepEqual(style, ['confetti-fall', 'none']);
+    assert.ok(early.y > playTop && early.y < boardTop, 'Confetti starts above the photo');
+    assert.ok(late.y > boardTop && late.y > early.y + 50, 'Confetti falls across the photo');
+    assert.notEqual(early.drift, late.drift);
+    assert.notEqual(early.tilt, late.tilt);
     assert.equal(await confetti(page).evaluateAll(particles =>
       new Set(particles.map(particle => getComputedStyle(particle).backgroundColor)).size), 5);
+    assert.ok(await confetti(page).evaluateAll(particles =>
+      new Set(particles.map(particle => getComputedStyle(particle).animationDelay)).size > 1));
     assert.equal(await banner(page).evaluate(status => getComputedStyle(status).pointerEvents), 'none');
-    const box = await banner(page).boundingBox();
-    const { width, height } = page.viewportSize();
-    assert.ok(box.width > 150 && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height);
+    assert.ok(await board(page).evaluate(node => node.classList.contains('solved')));
+    assert.equal(await cells(page).first().evaluate(cell => getComputedStyle(cell).boxShadow), 'none');
   };
 
-  await solve(page);
-  await assertBurst(1);
+  const portrait = await board(page).boundingBox();
+  await solveRound();
+  await assertBanner(page, portrait);
+  await assertFall(1);
   await page.setViewportSize({ width: 390, height: 700 });
   await page.evaluate(() => {
     window.dispatchEvent(new Event('blur'));
@@ -428,7 +855,7 @@ test('mobile completion celebrates once per round and clears without interceptin
   });
   await banner(page).waitFor({ state: 'detached' });
   assert.equal(await confetti(page).count(), 0);
-  assert.equal(await page.evaluate(() => window.photoPops), 1);
+  assert.equal(await page.evaluate(() => window.confettiFalls), 1);
   assert.deepEqual(await order(page), identity);
 
   await waitForSave(page, identity);
@@ -436,23 +863,30 @@ test('mobile completion celebrates once per round and clears without interceptin
   assert.deepEqual(await order(page), identity);
   assert.equal(await banner(page).count(), 0);
   assert.equal(await confetti(page).count(), 0);
-  assert.equal(await page.evaluate(() => window.photoPops), 0);
+  assert.deepEqual(await highlighted(page), []);
+  assert.equal(await page.evaluate(() => window.confettiFalls), 0);
 
+  await page.setViewportSize({ width: 740, height: 360 });
+  await assertFit(page, 900 / 720);
   await reorder(page).tap();
-  await solve(page);
-  await assertBurst(1);
+  const landscape = await board(page).boundingBox();
+  await solveRound();
+  await assertBanner(page, landscape);
+  await assertFall(1);
   await reorder(page).tap();
   assert.equal(await confetti(page).count(), 0);
   assert.equal(await banner(page).count(), 0);
 
-  await solve(page);
-  await assertBurst(2);
-  await chooseFile(page, choose(page), await fixture(page, 273, 405));
+  await solveRound();
+  await assertFall(2);
+  const photo = await fixture(page, 273, 405);
+  await chooseFile(page, choose(page), photo);
   assert.equal(await confetti(page).count(), 0);
   assert.equal(await banner(page).count(), 0);
 
-  await solve(page);
-  await assertBurst(3);
+  await solveRound();
+  await assertFall(3);
+  assert.equal(await pixels(page), 'data:image/png;base64,' + photo.buffer.toString('base64'));
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
     document.dispatchEvent(new Event('visibilitychange'));
@@ -461,12 +895,13 @@ test('mobile completion celebrates once per round and clears without interceptin
   });
   assert.equal(await confetti(page).count(), 0);
   assert.equal(await banner(page).count(), 0);
+  assert.deepEqual(await highlighted(page), []);
   assert.deepEqual(await order(page), identity);
-  assert.equal(await page.evaluate(() => window.photoPops), 3);
+  assert.equal(await page.evaluate(() => window.confettiFalls), 3);
 
   await reorder(page).tap();
-  await solve(page);
-  await assertBurst(4);
+  await solveRound();
+  await assertFall(4);
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
   assert.equal(await confetti(page).count(), 0);
   assert.equal(await banner(page).count(), 0);
@@ -474,7 +909,7 @@ test('mobile completion celebrates once per round and clears without interceptin
 
 test('mobile reload restores exact photo pixels, orientation and order, and Use sample removes the photo', async t => {
   const { page, context } = await open(t, { options: mobile });
-  const portrait = await fixture(page, 3000, 1800, 'jpeg', true);
+  const portrait = await fixture(page, 3000, 1800, { subtype: 'jpeg', rotate: true });
   await chooseFile(page, choose(page), portrait);
   await assertFit(page, 1800 / 3000);
   const initial = await order(page);
@@ -668,7 +1103,7 @@ test('unavailable browser storage still allows choosing a photo and solving', as
 
 test('mobile panorama keeps nine touch targets and reconstructs the full photo at its original aspect ratio', async t => {
   const { page, context } = await open(t, { options: { ...mobile, viewport: { width: 390, height: 740 } } });
-  await chooseFile(page, choose(page), await fixture(page, 6000, 1000, 'jpeg'));
+  await chooseFile(page, choose(page), await fixture(page, 6000, 1000, { subtype: 'jpeg' }));
   assert.equal(await page.getByRole('alert').textContent(), '');
   await assertFit(page);
   const original = await order(page);
@@ -745,7 +1180,7 @@ test('invalid and oversized files preserve the board, and large valid images use
   assert.match(await page.getByRole('alert').textContent(), /over 24 MB/);
   assert.deepEqual(await page.evaluate(() => window.photoURLs.map(([method]) => method)), ['createObjectURL', 'revokeObjectURL']);
 
-  await chooseFile(page, choose(page), await fixture(page, 3001, 1901, 'webp'));
+  await chooseFile(page, choose(page), await fixture(page, 3001, 1901, { subtype: 'webp' }));
   assert.equal(await page.getByRole('alert').textContent(), '');
   await assertFit(page, 3001 / 1901);
   assert.deepEqual(await picture(page).evaluate(canvas => [canvas.width, canvas.height]), [1536, 975]);

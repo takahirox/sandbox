@@ -8,6 +8,7 @@ const board = byId('board');
 const cells = byId('cells');
 const picture = byId('picture');
 const pictureContext = picture.getContext('2d');
+const selectionOutline = byId('selection-outline');
 const confetti = byId('confetti');
 const ghost = byId('drag-preview');
 const ghostContext = ghost.getContext('2d');
@@ -25,7 +26,12 @@ const cameraStatus = byId('camera-status');
 const takePhoto = byId('take-photo');
 const capture = globalThis.__sandboxCapture === true;
 const progress = capture ? undefined : openProgress();
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const confettiColors = ['#ffba20', '#f45272', '#725de9', '#25c9a3', '#49a9ff'];
+const swapDuration = 210;
+const motions = new Map();
+const paintedMotions = [];
+const highlights = new Map();
 
 let photo;
 let order;
@@ -35,6 +41,8 @@ let loading = false;
 let cameraRequest = 0;
 let saveRequest = 0;
 let celebrationTimer;
+let frameRequest;
+let hitContext;
 
 const buttons = solvedOrder.map(index => {
   const button = document.createElement('button');
@@ -59,7 +67,34 @@ function fitPhoto(width, height) {
   };
 }
 
-function renderPicture(solved) {
+function cellPosition(index) {
+  return { x: index % SIDE, y: Math.floor(index / SIDE) };
+}
+
+function movingPosition(motion, now) {
+  const destination = cellPosition(motion.to);
+  const elapsed = Math.max(0, Math.min(1, (now - motion.startedAt) / swapDuration));
+  const fraction = 1 - (1 - elapsed) ** 3;
+  return {
+    x: motion.from.x + (destination.x - motion.from.x) * fraction,
+    y: motion.from.y + (destination.y - motion.from.y) * fraction,
+  };
+}
+
+function renderSelection() {
+  const crop = paintedMotions.find(({ piece }) => piece === order[selected]);
+  selectionOutline.hidden = !crop;
+  if (!crop) return;
+  const { left, top, right, bottom } = crop;
+  selectionOutline.style.left = `${left / picture.width * 100}%`;
+  selectionOutline.style.top = `${top / picture.height * 100}%`;
+  selectionOutline.style.width = `${(right - left) / picture.width * 100}%`;
+  selectionOutline.style.height = `${(bottom - top) / picture.height * 100}%`;
+}
+
+function renderPicture(now = performance.now()) {
+  const solved = isSolved(order) && motions.size === 0;
+  board.classList.toggle('solved', solved);
   const { width, height } = board.getBoundingClientRect();
   const fit = fitPhoto(width, height);
   // Ignore subpixel layout rounding so regular photos still fill their tiles edge to edge.
@@ -73,6 +108,7 @@ function renderPicture(solved) {
   if (picture.height !== canvasHeight) picture.height = canvasHeight;
 
   pictureContext.clearRect(0, 0, picture.width, picture.height);
+  paintedMotions.length = 0;
   const imageWidth = picture.width * fillX;
   const imageHeight = picture.height * fillY;
   const insetX = (picture.width - imageWidth) / 2;
@@ -80,21 +116,38 @@ function renderPicture(solved) {
   if (solved) {
     pictureContext.drawImage(photo.canvas, insetX, insetY, imageWidth, imageHeight);
   } else {
-    order.forEach((piece, index) => drawPiece(pictureContext, piece,
-      (index % SIDE * picture.width + insetX) / SIDE,
-      (Math.floor(index / SIDE) * picture.height + insetY) / SIDE,
-      imageWidth / SIDE, imageHeight / SIDE));
+    const tileWidth = imageWidth / SIDE;
+    const tileHeight = imageHeight / SIDE;
+    const paint = (piece, { x, y }) => {
+      const left = (x * picture.width + insetX) / SIDE;
+      const top = (y * picture.height + insetY) / SIDE;
+      drawPiece(pictureContext, piece, left, top, tileWidth, tileHeight);
+      if (motions.has(piece)) {
+        paintedMotions.push({ piece, left, top, right: left + tileWidth, bottom: top + tileHeight });
+      }
+    };
+    const dragSource = gesture?.dragging ? gesture.from : -1;
+    order.forEach((piece, index) => {
+      if (index !== dragSource && !motions.has(piece)) paint(piece, cellPosition(index));
+    });
+    const selectedPiece = order[selected];
+    for (const [piece, motion] of motions) {
+      if (piece !== selectedPiece) paint(piece, movingPosition(motion, now));
+    }
+    // Keep the outlined crop on top so a tap on it still hits that piece where crops overlap.
+    const selectedMotion = motions.get(selectedPiece);
+    if (selectedMotion) paint(selectedPiece, movingPosition(selectedMotion, now));
   }
+  renderSelection();
 }
 
 new ResizeObserver(() => {
-  if (order && !board.hidden) renderPicture(isSolved(order));
+  if (order && !board.hidden) renderPicture();
 }).observe(board);
 
-function render() {
+function render(now) {
   const solved = isSolved(order);
-  board.classList.toggle('solved', solved);
-  renderPicture(solved);
+  renderPicture(now);
   buttons.forEach((button, index) => {
     const row = Math.floor(index / SIDE) + 1;
     const column = index % SIDE + 1;
@@ -108,47 +161,89 @@ function select(index) {
   if (selected !== -1) buttons[selected].setAttribute('aria-pressed', 'false');
   selected = index;
   if (selected !== -1) buttons[selected].setAttribute('aria-pressed', 'true');
+  if (selected !== -1 && motions.has(order[selected])) renderPicture();
+  else selectionOutline.hidden = true;
 }
 
-function announce(message) {
+function announce(message, language = '') {
+  if (language) status.lang = language;
+  else status.removeAttribute('lang');
   status.textContent = message;
 }
 
-function clearCelebration() {
-  clearTimeout(celebrationTimer);
-  board.classList.remove('celebrating');
-  status.className = 'sr-only';
-  confetti.replaceChildren();
-}
-
 function celebrate() {
-  announce('Congratulations!');
+  announce('おめでとう！', 'ja');
   if (document.hidden) return;
   status.className = 'status';
   board.classList.add('celebrating');
 
-  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    const { width, height } = board.getBoundingClientRect();
-    const burst = document.createDocumentFragment();
+  if (!reducedMotion.matches) {
+    const fall = document.createDocumentFragment();
     for (let index = 0; index < 36; index++) {
       const particle = document.createElement('span');
-      const angle = index * Math.PI / 18;
-      const distance = .28 + (index % 7) * .044;
-      particle.style.setProperty('--x', `${Math.cos(angle) * width * distance}px`);
-      particle.style.setProperty('--y', `${Math.sin(angle) * height * distance}px`);
-      particle.style.setProperty('--spin', `${(index % 2 ? -1 : 1) * (180 + index * 19)}deg`);
-      particle.style.setProperty('--duration', `${1150 + (index % 5) * 100}ms`);
+      particle.style.left = `${4 + index * 92 / 36}%`;
+      particle.style.setProperty('--drift', `${(index % 2 ? -1 : 1) * (12 + index % 7 * 6)}px`);
+      particle.style.setProperty('--spin', `${(index % 2 ? -1 : 1) * (230 + index % 6 * 65)}deg`);
+      particle.style.setProperty('--duration', `${1500 + index % 7 * 95}ms`);
+      particle.style.setProperty('--delay', `${index % 11 * 56}ms`);
       particle.style.setProperty('--color', confettiColors[index % confettiColors.length]);
-      burst.append(particle);
+      fall.append(particle);
     }
-    confetti.append(burst);
+    confetti.append(fall);
   }
-  celebrationTimer = setTimeout(clearCelebration, 2800);
+  celebrationTimer = setTimeout(endCelebration, 2800);
+}
+
+function endCelebration() {
+  clearTimeout(celebrationTimer);
+  confetti.replaceChildren();
+  board.classList.remove('celebrating');
+  status.className = 'sr-only';
+}
+
+function clearHighlight(index) {
+  clearTimeout(highlights.get(index));
+  highlights.delete(index);
+  buttons[index].classList.remove('just-correct');
+}
+
+function highlight(index) {
+  buttons[index].classList.add('just-correct');
+  highlights.set(index, setTimeout(() => clearHighlight(index), 650));
+}
+
+function clearSwapEffects() {
+  if (frameRequest !== undefined) cancelAnimationFrame(frameRequest);
+  frameRequest = undefined;
+  motions.clear();
+  for (const index of highlights.keys()) clearHighlight(index);
+}
+
+function animateSwap(now) {
+  frameRequest = undefined;
+  for (const [piece, motion] of motions) {
+    if (now - motion.startedAt < swapDuration) continue;
+    motions.delete(piece);
+    if (piece === motion.to) highlight(piece);
+  }
+  renderPicture(now);
+  if (motions.size) frameRequest = requestAnimationFrame(animateSwap);
+  else if (isSolved(order)) celebrate();
+}
+
+function stopEffects() {
+  clearGesture();
+  const completing = motions.size > 0 && isSolved(order);
+  clearSwapEffects();
+  endCelebration();
+  if (order) renderPicture();
+  if (completing) announce('おめでとう！', 'ja');
 }
 
 function beginRound(nextOrder) {
   clearGesture();
-  clearCelebration();
+  clearSwapEffects();
+  endCelebration();
   select(-1);
   order = nextOrder;
   buttons.forEach(button => button.setAttribute('aria-pressed', 'false'));
@@ -180,14 +275,38 @@ function startPhoto(nextPhoto, message) {
   announce(message);
 }
 
-function exchange(first, second) {
+function exchange(first, second, dragPosition) {
   if (isSolved(order)) return;
   select(-1);
+  const now = performance.now();
+  const animate = !reducedMotion.matches && !document.hidden;
+  if (!animate && motions.size) {
+    cancelAnimationFrame(frameRequest);
+    animateSwap(Infinity);
+  }
+  // Use the current visual position for tiles that were already moving during a rapid swap.
+  for (const [from, to] of [[second, first], [first, second]]) {
+    clearHighlight(from);
+    if (animate) {
+      const piece = order[from];
+      const motion = motions.get(piece);
+      const origin = from === first && dragPosition ? dragPosition
+        : motion ? movingPosition(motion, now) : cellPosition(from);
+      motions.set(piece, { from: origin, to, startedAt: now });
+    }
+  }
   swap(order, first, second);
-  render();
+  render(now);
   saveProgress();
+  if (animate) {
+    frameRequest ??= requestAnimationFrame(animateSwap);
+  } else if (!document.hidden) {
+    for (const index of [first, second]) {
+      if (order[index] === index) highlight(index);
+    }
+  }
   if (isSolved(order)) {
-    celebrate();
+    if (!animate) celebrate();
     if (board.contains(document.activeElement)) shuffle.focus({ preventScroll: true });
   } else {
     announce('Pieces swapped.');
@@ -196,6 +315,7 @@ function exchange(first, second) {
 
 function activate(index) {
   if (!order || isSolved(order)) return;
+  cancelGesture();
   if (selected === index) {
     select(-1);
     announce('Selection cleared.');
@@ -211,15 +331,55 @@ function cellAt(x, y) {
   return Number(document.elementFromPoint(x, y)?.closest('.cell')?.dataset.position ?? -1);
 }
 
+function hasPaintedPixel(crop, x, y) {
+  if (!hitContext) {
+    const pixel = document.createElement('canvas');
+    pixel.width = pixel.height = 1;
+    hitContext = pixel.getContext('2d', { willReadFrequently: true });
+  }
+  const { piece, left, top, right, bottom } = crop;
+  // Render just the pixel under the pointer at the same scale and offset as the last frame.
+  hitContext.clearRect(0, 0, 1, 1);
+  drawPiece(hitContext, piece, left - Math.floor(x), top - Math.floor(y), right - left, bottom - top);
+  return hitContext.getImageData(0, 0, 1, 1).data[3] > 0;
+}
+
+function pieceIndexAt(clientX, clientY, index) {
+  if (paintedMotions.length === 0) return index;
+  const bounds = picture.getBoundingClientRect();
+  const x = (clientX - bounds.left) * picture.width / bounds.width;
+  const y = (clientY - bounds.top) * picture.height / bounds.height;
+  let clearCrop;
+  // Moving crops are painted above stationary ones. Search from the top of the last frame.
+  for (let layer = paintedMotions.length - 1; layer >= 0; layer--) {
+    const crop = paintedMotions[layer];
+    if (x < crop.left || x >= crop.right || y < crop.top || y >= crop.bottom) continue;
+    if (hasPaintedPixel(crop, x, y)) return order.indexOf(crop.piece);
+    clearCrop ??= crop;
+  }
+  // Preserve hits on stationary cells and on transparent moving crops over an empty cell.
+  if (!motions.has(order[index])) return index;
+  return clearCrop ? order.indexOf(clearCrop.piece) : -1;
+}
+
 function clearGesture() {
   if (!gesture) return;
-  const { id, from, target } = gesture;
+  const previous = gesture;
+  const { id, button, from, target, dragging } = previous;
   gesture = undefined;
-  buttons[from].classList.remove('drag-source');
+  if (dragging) buttons[from].classList.remove('drag-source');
   if (target !== -1) buttons[target].classList.remove('drop-target');
   ghost.hidden = true;
   ghost.width = ghost.height = 1;
-  if (buttons[from].hasPointerCapture(id)) buttons[from].releasePointerCapture(id);
+  if (button.hasPointerCapture(id)) button.releasePointerCapture(id);
+  return previous;
+}
+
+function cancelGesture() {
+  const drag = clearGesture();
+  if (!drag?.dragging) return;
+  renderPicture();
+  if (drag.correctOnCancel) highlight(drag.from);
 }
 
 function updateGesture(event) {
@@ -227,20 +387,31 @@ function updateGesture(event) {
   const { from, x, y, width, height } = gesture;
   if (!gesture.dragging) {
     if (Math.hypot(event.clientX - x, event.clientY - y) < 7) return;
+    if (from === -1) {
+      clearGesture();
+      return;
+    }
     gesture.dragging = true;
     select(-1);
+    const piece = order[from];
+    gesture.correctOnCancel = motions.get(piece)?.to === piece;
+    motions.delete(piece);
+    clearHighlight(from);
     buttons[from].classList.add('drag-source');
     const scale = Math.min(devicePixelRatio, 2, 512 / Math.max(width, height));
     ghost.width = Math.max(1, Math.round(width * scale));
     ghost.height = Math.max(1, Math.round(height * scale));
     ghost.style.width = `${width}px`;
     ghost.style.height = `${height}px`;
-    drawPiece(ghostContext, order[from], 0, 0, ghost.width, ghost.height);
+    drawPiece(ghostContext, piece, 0, 0, ghost.width, ghost.height);
     ghost.hidden = false;
+    renderPicture();
   }
 
   const left = event.clientX - width / 2;
   const top = event.clientY - height / 2 - (event.pointerType === 'touch' ? 20 : 0);
+  gesture.left = left;
+  gesture.top = top;
   ghost.style.transform = `translate(${left}px, ${top}px)`;
   const hit = cellAt(event.clientX, event.clientY);
   const target = hit === from ? -1 : hit;
@@ -250,8 +421,19 @@ function updateGesture(event) {
   gesture.target = target;
 }
 
+function droppedPosition() {
+  const bounds = board.getBoundingClientRect();
+  const width = bounds.width / SIDE;
+  const height = bounds.height / SIDE;
+  return {
+    x: (gesture.left - bounds.left - (width - gesture.width) / 2) / width,
+    y: (gesture.top - bounds.top - (height - gesture.height) / 2) / height,
+  };
+}
+
 async function replacePhoto(load, message) {
   if (loading) return;
+  stopEffects();
   error.textContent = '';
   loading = camera.disabled = choose.disabled = useSample.disabled = true;
   try {
@@ -368,14 +550,20 @@ function setupControls() {
   });
   // Never keep the webcam running while the page is away, including in the back/forward cache.
   window.addEventListener('pagehide', () => {
-    clearGesture();
-    clearCelebration();
+    stopEffects();
     closeCamera();
   });
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) return;
-    clearGesture();
-    clearCelebration();
+    if (document.hidden) stopEffects();
+  });
+  window.addEventListener('resize', cancelGesture);
+  reducedMotion.addEventListener('change', () => {
+    if (!reducedMotion.matches) return;
+    confetti.replaceChildren();
+    if (motions.size) {
+      cancelAnimationFrame(frameRequest);
+      animateSwap(Infinity);
+    }
   });
 
   cells.addEventListener('pointerdown', event => {
@@ -383,8 +571,10 @@ function setupControls() {
     if (!button || gesture || !event.isPrimary || event.button !== 0 || isSolved(order)) return;
     const bounds = button.getBoundingClientRect();
     const { width, height } = fitPhoto(bounds.width, bounds.height);
+    const index = Number(button.dataset.position);
     gesture = {
-      id: event.pointerId, from: Number(button.dataset.position), x: event.clientX, y: event.clientY,
+      id: event.pointerId, button, index, from: pieceIndexAt(event.clientX, event.clientY, index),
+      x: event.clientX, y: event.clientY,
       width, height, target: -1, dragging: false,
     };
     button.setPointerCapture(event.pointerId);
@@ -393,15 +583,21 @@ function setupControls() {
   cells.addEventListener('pointerup', event => {
     if (gesture?.id !== event.pointerId) return;
     updateGesture(event);
-    const { from, target, dragging } = gesture;
+    if (!gesture) return;
+    const { from, target, dragging, index } = gesture;
     const hit = cellAt(event.clientX, event.clientY);
-    clearGesture();
-    if (dragging && target !== -1) exchange(from, target);
-    if (!dragging && from === hit) activate(from);
+    if (dragging && target !== -1) {
+      const position = droppedPosition();
+      clearGesture();
+      exchange(from, target, position);
+      return;
+    }
+    cancelGesture();
+    if (!dragging && from !== -1 && index === hit) activate(from);
   });
   for (const name of ['pointercancel', 'lostpointercapture']) {
     cells.addEventListener(name, event => {
-      if (gesture?.id === event.pointerId) clearGesture();
+      if (gesture?.id === event.pointerId) cancelGesture();
     });
   }
   // Pointer gestures are handled above. Native button activation covers keyboards and assistive technology.
@@ -413,7 +609,7 @@ function setupControls() {
     const index = Number(event.target.dataset.position);
     if (isSolved(order)) return;
     if (event.key === 'Escape') {
-      clearGesture();
+      cancelGesture();
       select(-1);
       announce('Selection cleared.');
       return;

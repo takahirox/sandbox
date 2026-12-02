@@ -20,7 +20,7 @@ body {
 
 .app {
   display: grid;
-  gap: 1.25rem;
+  gap: .375rem;
   width: min(100%, 54rem);
   margin-inline: auto;
   padding: clamp(1rem, 3.5vh, 1.75rem) clamp(.625rem, 4vw, 1.5rem) 1rem;
@@ -99,7 +99,14 @@ button:focus-visible {
   display: grid;
   justify-items: center;
   align-content: start;
+  gap: .375rem;
   min-width: 0;
+}
+
+.completion {
+  display: grid;
+  place-items: center;
+  min-height: 2.75rem;
 }
 
 .board {
@@ -143,52 +150,82 @@ button:focus-visible {
 .cell:nth-child(7) { border-bottom-left-radius: .75rem; }
 .cell:last-child { border-bottom-right-radius: .75rem; }
 
-.cell:focus-visible, .cell[aria-pressed="true"], .cell.drop-target {
+.cell:focus-visible,
+#selection-outline[hidden] + .cells .cell[aria-pressed="true"],
+.cell.drop-target,
+#selection-outline {
   z-index: 1;
   outline: 3px solid #fff;
   outline-offset: -5px;
   box-shadow: inset 0 0 0 7px #23382e;
 }
 
-.cell.drag-source { background: #17272385; cursor: grabbing; }
+#selection-outline {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.cell.drag-source { background: #17272335; cursor: grabbing; }
 .board.solved .cell { box-shadow: none; cursor: default; }
+
+.cell.just-correct::after {
+  position: absolute;
+  inset: 4px;
+  border: 3px solid #79ffb5;
+  border-radius: inherit;
+  box-shadow: 0 0 0 1px #184937, inset 0 0 .65rem #b7ff9abf, 0 0 .65rem #79ffb5b0;
+  content: '';
+  pointer-events: none;
+  animation: correct-piece 650ms ease-out both;
+}
+
+@keyframes correct-piece {
+  0%, 50% { opacity: 1; }
+  100% { opacity: 0; }
+}
 
 .board.celebrating #picture {
   box-shadow: 0 0 0 .25rem #ffbf45, 0 0 1.25rem #ffad4570;
-  animation: photo-pop .7s ease-out;
-}
-
-@keyframes photo-pop {
-  28% { transform: scale(1.035); box-shadow: 0 0 0 .4rem #ffe39d, 0 0 2rem #ffa638c0; }
-  58% { transform: scale(.99); }
 }
 
 .confetti {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  border-radius: inherit;
   pointer-events: none;
+  container-type: size;
 }
 
 .confetti span {
+  --fall: calc(100cqh + 1rem);
   position: absolute;
-  top: 50%;
-  left: 50%;
+  top: -.85rem;
   width: .55rem;
   height: .8rem;
   border-radius: 2px;
   background: var(--color);
   box-shadow: 0 0 0 1px #23382e40;
-  animation: confetti-burst var(--duration) cubic-bezier(.13, .67, .4, 1) both;
+  animation: confetti-fall var(--duration) linear var(--delay) both;
 }
 
 .confetti span:nth-child(3n) { height: .55rem; border-radius: 50%; }
 
-@keyframes confetti-burst {
-  0% { transform: translate3d(0, 0, 0) scale(.25); }
-  70% { opacity: 1; }
-  100% { transform: translate3d(var(--x), var(--y), 0) rotate(var(--spin)); opacity: 0; }
+@keyframes confetti-fall {
+  0% { transform: translate3d(0, 0, 0) rotate(0) rotateY(0); }
+  30% {
+    transform: translate3d(var(--drift), calc(.22 * var(--fall)), 0)
+      rotate(calc(.3 * var(--spin))) rotateY(155deg);
+  }
+  62% {
+    transform: translate3d(calc(-.45 * var(--drift)), calc(.56 * var(--fall)), 0)
+      rotate(calc(.65 * var(--spin))) rotateY(305deg);
+  }
+  82% { opacity: 1; }
+  100% {
+    transform: translate3d(calc(.8 * var(--drift)), var(--fall), 0) rotate(var(--spin)) rotateY(540deg);
+    opacity: 0;
+  }
 }
 
 .drag-preview {
@@ -213,18 +250,18 @@ button:focus-visible {
 }
 
 .status {
-  position: absolute;
-  inset-block-end: clamp(.45rem, 5%, 1.5rem);
+  position: relative;
   z-index: 1;
   max-width: 100%;
   margin: 0;
-  padding: .4rem clamp(.75rem, 3vw, 1.25rem);
+  padding: .25rem clamp(.75rem, 3vw, 1.25rem);
   border: 2px solid #ffca64;
   border-radius: 2rem;
   background: #1d493a;
   color: #fff7e3;
   box-shadow: 0 .25rem .8rem #152e2c66;
-  font-size: clamp(1.25rem, 4vw, 1.8rem);
+  font-size: clamp(1.25rem, 4vw, 1.625rem);
+  line-height: 1.2;
   font-weight: 800;
   pointer-events: none;
 }
@@ -256,6 +293,10 @@ video {
 
 #camera-status { font-size: .875rem; }
 
+@media (max-width: 500px) {
+  .play { --board-height: clamp(12rem, calc(100svh - 15rem), 35rem); }
+}
+
 @media (max-width: 400px) {
   .controls button { gap: .25rem; padding-inline: .375rem; }
 }
@@ -273,10 +314,10 @@ video {
   }
   h1 { font-size: 1.875rem; }
   header .controls { flex-direction: column; }
-  .play { --board-height: max(10rem, calc(100svh - 2.75rem)); }
+  .play { --board-height: max(10rem, calc(100svh - 4.75rem)); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .board.celebrating #picture { animation: none; }
+  .cell.just-correct::after { animation: none; }
   .confetti { display: none; }
 }
