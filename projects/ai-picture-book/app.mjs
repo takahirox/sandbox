@@ -6,11 +6,12 @@ const find = selector => document.querySelector(selector);
 const name = find('#name');
 const make = find('#make');
 const save = find('#save');
+const resume = find('#resume');
 const spread = find('#spread');
 const covers = find('#covers');
 const wide = matchMedia('(min-width: 680px) and (orientation: landscape), (min-width: 1000px)');
 const report = message => { find('#error').textContent = message; };
-let photo, current, index, worker, timeout, revision = 0;
+let photo, current, pending, worker, timeout, revision = 0;
 
 function show(view, title = '') {
   revision++;
@@ -22,6 +23,7 @@ function show(view, title = '') {
   find('#library').hidden = view === 'shelf' || view === 'busy';
   clearImages(covers);
   clearImages(spread);
+  if (view === 'create' || view === 'busy') pending = null;
   current = null;
   find('#reader h1').textContent = title;
   find('#' + view + ' h1').focus({ preventScroll: true });
@@ -45,8 +47,9 @@ function drawPages() {
   if (!current) return;
   clearImages(spread);
   const width = wide.matches ? 2 : 1;
-  index -= index % width;
-  for (const page of current.pages.slice(index, index + width)) {
+  current.index -= current.index % width;
+  const { book, index } = current;
+  for (const page of book.pages.slice(index, index + width)) {
     const article = document.createElement('article');
     const text = document.createElement('p');
     text.textContent = page.text;
@@ -58,23 +61,27 @@ function drawPages() {
   find('#next').disabled = index + width === 6;
 }
 
-function read(book, saved) {
+function updateSave() {
+  save.disabled = current.saved || current.saving;
+  save.querySelector('span').textContent = current.saved ? 'ほぞんずみ' : 'ほんだなに いれる';
+}
+
+function read(state) {
+  const { book, saved } = state;
   show('reader', book.title);
-  current = book;
-  save.disabled = saved;
-  save.querySelector('span').textContent = saved ? 'ほぞんずみ' : 'ほんだなに いれる';
+  current = state;
+  updateSave();
   const repeat = photo && !saved;
   if (!document.body.inert) find('#again').onclick = repeat ? generate : create;
   find('#again').textContent = repeat ? 'もういっさつ つくる' : 'あたらしく つくる';
-  index = 0;
   drawPages();
 }
 
 function turn(direction) {
   if (!current) return;
-  const next = index + direction * (wide.matches ? 2 : 1);
+  const next = current.index + direction * (wide.matches ? 2 : 1);
   if (next < 0 || next >= 6) return;
-  index = next;
+  current.index = next;
   drawPages();
   if (spread.getBoundingClientRect().top < 0) spread.scrollIntoView();
 }
@@ -126,7 +133,7 @@ function generate() {
             alt: scene.place + 'の ' + hero + 'と ' + scene.friend });
           progress.value = pages.length;
         }
-        read({ title: hero + 'と ' + data.friend, pages }, false);
+        read({ book: { title: hero + 'と ' + data.friend, pages }, index: 0 });
       } catch { fail(); }
     };
     worker.postMessage('start');
@@ -134,6 +141,8 @@ function generate() {
 }
 
 async function library() {
+  if (current && !current.saved) pending = current;
+  resume.hidden = !pending;
   show('shelf');
   const id = revision;
   try {
@@ -151,7 +160,7 @@ async function library() {
           const book = await shelf.read(item.id);
           if (id !== revision) return;
           if (!book) return library();
-          read(book, true);
+          read({ book, saved: true, index: 0 });
         } catch {
           if (id === revision) report('えほんを ひらけませんでした。');
         }
@@ -187,24 +196,26 @@ function start() {
   name.onkeydown = e => { if (!e.isComposing && e.key === 'Enter' && !make.disabled) generate(); };
   find('#home').onclick = find('#new').onclick = find('#cancel').onclick = create;
   find('#library').onclick = library;
+  resume.onclick = () => read(pending);
   make.onclick = generate;
   save.onclick = async () => {
-    const book = current;
-    save.disabled = true;
+    const state = current;
+    state.saving = true;
+    updateSave();
     report('');
     try {
-      const stored = await shelf.store(book);
-      if (current !== book) return;
-      if (stored) {
-        save.querySelector('span').textContent = 'ほぞんずみ';
-        return;
+      state.saved = await shelf.store(state.book);
+      if (state.saved && pending === state) {
+        pending = null;
+        resume.hidden = true;
       }
-      report('ほんだなが いっぱいです。');
+      if (current === state && !state.saved) report('ほんだなが いっぱいです。');
     } catch {
-      if (current !== book) return;
-      report('ほぞん できませんでした。');
+      if (current === state) report('ほぞん できませんでした。');
+    } finally {
+      state.saving = false;
+      if (current === state) updateSave();
     }
-    save.disabled = false;
   };
   wide.onchange = drawPages;
   find('#prev').onclick = () => turn(-1);
@@ -244,5 +255,5 @@ if (globalThis.__sandboxCapture === true) {
     paint(canvas, scene, null, i);
     return { text: scene.text, image: canvas };
   });
-  read({ title: 'そらと うさぎ', pages }, false);
+  read({ book: { title: 'そらと うさぎ', pages }, index: 0 });
 } else start();
