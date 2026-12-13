@@ -43,8 +43,9 @@ h1 { font-size: clamp(1.4rem, 2.6vw, 2rem); line-height: 1.35; letter-spacing: .
 input { width: 100%; min-width: 0; background: #fffef9; border: 2px solid var(--line); font-size: 1.12rem }
 .actions button { flex: 1; white-space: nowrap; padding-inline: .6em }
 .actions button:first-child { flex: 1.45 }
-#error { color: #a12716; margin-top: 12px }
-#error:empty { margin: 0 }
+#error, #retry { color: #a12716; margin-top: 12px }
+#retry { max-width: 18em; margin-inline: auto }
+#retry:empty, #error:empty { margin: 0 }
 #busy { min-height: 72svh; display: grid; place-content: center; justify-items: center; gap: 2rem }
 progress, input[type=range] { accent-color: var(--green); padding: 0 }
 progress { width: min(100%, 20rem) }
@@ -52,7 +53,8 @@ dialog { border: none; border-radius: 1.6rem; text-align: center; background: #f
 dialog::backdrop { background: #2c251bd1 }
 h2 { font-size: 1.1rem }
 .frame { position: relative; overflow: hidden; margin: 1rem auto; width: min(75vw, 52svh, 390px); aspect-ratio: 1 }
-.frame::after { content: ""; position: absolute; inset: 0; border: 2px dashed white; border-radius: 50%; box-shadow: 0 0 0 90px #271e1799; pointer-events: none }
+.frame::after { content: ""; position: absolute; inset: 2% 13% 11%; border: 2px dashed white; border-radius: 50%; box-shadow: 0 0 0 90px #271e1799; pointer-events: none }
+.frame::before { content: ""; position: absolute; z-index: 1; top: 46%; left: 27%; width: 46%; border-top: 2px dotted white; filter: drop-shadow(0 1px 1px #271e17); pointer-events: none }
 .frame:focus-within { outline: 4px solid #2269c1 }
 .frame > * { width: 100%; height: 100%; object-fit: cover; touch-action: none }
 .frame video { transform: scaleX(-1) }
