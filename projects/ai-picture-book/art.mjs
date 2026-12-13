@@ -23,6 +23,7 @@ function paper() {
 
 export function paint(canvas, scene, photo, page = 0) {
   const { place, friend, prop, pose, effect, side } = scene;
+  const line = scene.line || '';
   const c = canvas.getContext('2d');
   canvas.width = 960;
   canvas.height = 720;
@@ -74,9 +75,73 @@ export function paint(canvas, scene, photo, page = 0) {
       oval(0, 0, 10, 10, gold);
     });
   }
-  function item(x, y, size) {
+  function item(x, y, size, kind = prop) {
     at(x, y, size, rand() * .6 - .3, () => {
-      switch (prop) {
+      switch (kind) {
+        case 'おうかん':
+          path('M-48 -35 L-22 -11 0 -46 22 -11 48 -35 36 32 H-36Z', gold);
+          oval(0, 1, 10, 13, red);
+          path('M-35 21 H35', cream, 6);
+          break;
+        case 'かい':
+          path('M0 42 Q-83 -10 -43 -19 Q-36 -47 -16 -35 Q0 -60 16 -35 Q36 -47 43 -19 Q83 -10 0 42', '#f78a87');
+          for (const d of [-2,-1,0,1,2]) path('M0 36 L' + d * 21 + ' ' + (-32 + d * d * 4), cream, 4);
+          break;
+        case 'かがみ':
+          path('M0 0 V61', red, 16);
+          oval(0, -15, 40, 48, gold);
+          oval(0, -15, 33, 41, '#88e4ed');
+          path('M-14 -9 L6 -36 M-10 9 L16 -24', cream, 5);
+          break;
+        case 'すず':
+          oval(0, -41, 10, 11, red);
+          oval(0, 31, 12, 12, ink);
+          path('M-45 28 Q-33 21 -31 -10 C-29 -50 29 -50 31 -10 Q33 21 45 28Z', gold);
+          path('M-37 18 H37', red, 6);
+          break;
+        case 'たいこ':
+          oval(0, 24, 47, 13, gold);
+          path('M-47 -24 H47 V24 Q0 44 -47 24Z', red);
+          path('M-43 -16 L-26 25 0 -12 26 25 43 -16', cream, 4);
+          oval(0, -24, 47, 14, cream);
+          path('M-48 -58 L-9 -22 M46 -67 L12 -29', ink, 6);
+          break;
+        case 'たこ':
+          path('M0 40 Q36 51 0 80 T-4 112', ink, 3);
+          path('M0 -54 L48 -14 0 49 -48 -14Z', red);
+          path('M0 -54 V-14 H48 L0 49 V-14 H-48Z', gold);
+          path('M-14 67 L15 81 V67 L-14 81Z', '#13829c');
+          break;
+        case 'てがみ':
+          path('M-51 -34 H51 V34 H-51Z', cream);
+          path('M-51 -34 L0 7 51 -34 M-51 34 L-10 0 M51 34 L10 0', '#c38658', 4);
+          oval(0, 6, 10, 10, red);
+          break;
+        case 'ぱん':
+          oval(0, 3, 49, 35, '#ad5d2a');
+          oval(0, -2, 48, 32, '#f7a449');
+          for (const i of [-1,0,1]) oval(i * 21, -14, 5, 15, cream, -.54);
+          break;
+        case 'ふで':
+          path('M-36 54 L12 -16', red, 14);
+          path('M5 -5 L17 -24', gold, 18);
+          path('M11 -18 Q5 -48 44 -55 Q45 -16 22 -13Z', navy);
+          break;
+        case 'ふね':
+          path('M-62 2 H61 L34 32 H-36Z', red);
+          path('M-49 -4 L-10 -48 V-4Z M0 -4 V-62 L47 -4Z', cream);
+          path('M-42 16 H38', gold, 5);
+          break;
+        case 'ほん':
+          path('M-54 -30 H54 V40 Q16 29 0 43 Q-16 29 -54 40Z', red);
+          for (const d of [-1, 1]) {
+            c.save();
+            c.scale(d, 1);
+            path('M2 -30 Q17 -43 47 -37 V31 Q23 23 2 34Z', cream);
+            path('M11 -17 L37 -21 M11 -4 L37 -8 M11 8 L37 5', '#bb8451', 4);
+            c.restore();
+          }
+          break;
         case 'ほし': star(0, 0, 1); break;
         case 'はな': flower(0, 0, 1.6, '#fa6881'); break;
         case 'ぼうし':
@@ -89,16 +154,12 @@ export function paint(canvas, scene, photo, page = 0) {
           oval(0, -9, 39, 46, red);
           oval(-20, -27, 7, 13, cream, .5);
           break;
-        default:
+        case 'りんご':
           path('M0 -24 Q0 -47 10 -52', ink, 8);
-          if (prop === 'りんご') {
-            oval(21, -40, 18, 9, green, -.4);
-            for (const i of [-1, 1]) oval(i * 15, 0, 31, 38, red, i * .28);
-            oval(-24, -18, 6, 9, cream, .5);
-          } else {
-            oval(0, 6, 32, 42, '#c37434');
-            oval(0, -19, 39, 18, '#733d2c');
-          }
+          oval(21, -40, 18, 9, green, -.4);
+          for (const i of [-1, 1]) oval(i * 15, 0, 31, 38, red, i * .28);
+          oval(-24, -18, 6, 9, cream, .5);
+          break;
       }
     });
   }
@@ -116,14 +177,43 @@ export function paint(canvas, scene, photo, page = 0) {
     });
   }
 
+  function fish(x, y, size, color) {
+    at(x, y, size, -.1, () => {
+      path('M-22 0 L-56 -24 V24Z', color);
+      oval(0, 0, 35, 21, color);
+      oval(-8, 0, 5, 20, cream);
+      oval(17, -4, 4, 5, ink);
+    });
+  }
+
+  function town(castle) {
+    for (let i = 0; i < 7; i++) {
+      at(84 + i * 132, castle ? 124 + Math.abs(i - 3) * 48 : 227 + rand() * 98, 1, 0, () => {
+        path('M-62 0 H62 V340 H-62Z', castle ? '#ffebd8' : [cream, '#ffa27c', '#80ced4'][i % 3]);
+        path('M-74 5 L0 -78 74 5Z', castle ? '#7a699f' : [red, navy, green][i % 3]);
+        if (castle) {
+          path('M0 -76 V-119', navy, 5);
+          path('M0 -120 L47 -104 0 -91Z', red);
+        }
+        for (const x of [-28, 28]) for (const y of [45, 120, 195]) {
+          oval(x, y, 15, 25, navy);
+          oval(x, y + 8, 8, 17, gold);
+        }
+      });
+    }
+  }
+
+  const moon = place === 'つき', deep = place === 'うみのそこ';
+  const library = place === 'としょかん', bakery = place === 'ぱんや', station = place === 'えき';
+  const indoors = library || bakery;
   const sea = place === 'うみべ', snow = place === 'ゆきやま', sky = place === 'くものうえ';
   const rain = effect === 'rain', dusk = effect === 'sunset';
   const bg = c.createLinearGradient(0, 0, 0, 550);
-  bg.addColorStop(0, dusk ? '#ed867b' : rain ? '#748ea6' : '#6bcfd7');
-  bg.addColorStop(1, dusk ? '#ffe199' : '#fff4c2');
+  bg.addColorStop(0, moon ? '#171742' : deep ? '#54d2cc' : dusk ? '#ed867b' : rain ? '#748ea6' : '#6bcfd7');
+  bg.addColorStop(1, moon ? '#565991' : deep ? '#09527c' : dusk ? '#ffe199' : '#fff4c2');
   c.fillStyle = bg;
   c.fillRect(0, 0, 960, 720);
-  if (!rain) {
+  if (!rain && !moon && !deep) {
     const x = side === 'right' ? 293 : 667;
     at(x, dusk ? 306 : 126, dusk ? 1.6 : 1, 0, () => {
       for (let i = 0; i < 14; i++) {
@@ -133,7 +223,7 @@ export function paint(canvas, scene, photo, page = 0) {
       oval(0, 0, 66, 66, dusk ? '#fff5bb' : '#ffce46');
     });
   }
-  for (let i = 0; i < 4; i++) cloud(i * 287 + rand() * 90, 80 + rand() * 165, .55 + rand() * .72, rain ? '#cfdee6' : undefined);
+  if (!moon && !deep) for (let i = 0; i < 4; i++) cloud(i * 287 + rand() * 90, 80 + rand() * 165, .55 + rand() * .72, rain ? '#cfdee6' : undefined);
   if (effect === 'rainbow') {
     ['#f5624b', '#ffbf40', '#fff7ae', '#69bb70', '#569dd8'].forEach((color, i) => {
       c.beginPath();
@@ -143,7 +233,47 @@ export function paint(canvas, scene, photo, page = 0) {
       c.stroke();
     });
   }
-  if (snow) {
+  if (indoors) {
+    c.fillStyle = bakery ? '#f9d5a1' : '#773e37';
+    c.fillRect(0, 0, 960, 720);
+    for (let row = 0; row < 4; row++) {
+      const y = 110 + row * 112;
+      if (library) {
+        for (let x = 0; x < 960; x += 34) {
+          const h = 56 + rand() * 44;
+          c.fillStyle = [red, '#5cc6ac', '#57a1be', gold, '#ac75aa'][Math.floor(rand() * 5)];
+          c.fillRect(x, y - h, 31, h);
+          c.fillStyle = cream;
+          c.fillRect(x + 4, y - h + 12, 23, 6);
+        }
+      } else {
+        for (let i = 0; i < 8; i++) item(60 + i * 120, y - 33, .9, 'ぱん');
+      }
+      c.fillStyle = '#b56842';
+      c.fillRect(0, y, 960, 12);
+    }
+    if (bakery) for (let i = 0; i < 16; i++) oval(30 + 60 * i, 0, 31, 43, i % 2 ? red : cream);
+  } else if (moon) {
+    for (let i = 0; i < 72; i++) star(rand() * 960, rand() * 425, .08 + rand() * .23, cream);
+    at(side === 'right' ? 230 : 730, 126, 1, 0, () => {
+      oval(0, 0, 85, 85, '#65cddf');
+      path('M-83 -9 Q-70 -66 -20 -78 L4 -35 -25 -20 -32 18Z M22 64 L4 17 48 -24 81 -8 Q74 43 22 64Z', leaf);
+    });
+  } else if (deep) {
+    for (let i = 0; i < 17; i++) fish(rand() * 960, 37 + rand() * 352, .42 + rand() * .48, i % 2 ? '#fa8e62' : gold);
+    for (const x of [39, 110, 846, 910]) at(x, 560, 1, 0, () => {
+      path('M0 0 Q-35 -120 12 -292 M0 -85 Q64 -100 43 -183 M0 -143 Q-46 -147 -45 -210', '#ff8675', 22);
+    });
+  } else if (station) {
+    path('M0 0 H960 V80 H0Z M60 64 H92 V530 H60Z M868 64 H900 V530 H868Z', navy);
+    path('M0 77 H960', red, 14);
+    oval(480, 93, 64, 64, navy);
+    oval(480, 93, 53, 53, cream);
+    path('M480 52 V93 L508 106', navy, 8);
+    path('M0 422 H960 M0 454 H960', ink, 12);
+  } else if (place === 'まち' || place === 'おしろ') {
+    town(place === 'おしろ');
+  } else if (snow) {
     for (let i = 0; i < 4; i++) at(i * 313, 180 + 80 * rand(), 1, 0, () => {
       path('M-255 330 L0 0 266 330', '#85b0c2');
       path('M-108 140 L0 0 113 140 44 109 21 159 -37 99Z', '#fffdf5');
@@ -167,16 +297,20 @@ export function paint(canvas, scene, photo, page = 0) {
       tree(907, 525, 1.4, '#267862');
     }
   }
-  const ground = sea ? '#ffdf99' : snow || sky ? '#fffef3' : '#c8da67';
+  const ground = moon ? '#bbb7d8' : indoors || station ? '#edb97c' : sea || deep ? '#ffdf99' : snow || sky ? '#fffef3' : '#c8da67';
   oval(447, 761, 903, 281, ground, -.07);
   oval(180, 772, 681, 255, ground, .12);
   if (rain || snow) {
     for (let i = 0; i < 116; i++) oval(rand() * 960, rand() * 567, 3, rain ? 14 : 4, '#fff9e7', .32);
   }
-  for (let i = 0; i < 105; i++) {
+  if (moon) {
+    for (let i = 0; i < 24; i++) oval(rand() * 960, 533 + rand() * 190, 15 + rand() * 60, 11, '#79799977');
+  } else if (indoors || station) {
+    for (let i = 0; i < 5; i++) path('M0 ' + (532 + i * 51) + ' h960', '#c28b5a', 4);
+  } else for (let i = 0; i < 105; i++) {
     const x = rand() * 960, y = 520 + rand() * 200;
     oval(x, y, 3, 8, sea || snow || sky ? '#ae896943' : '#89b858', rand() * 2 - 1);
-    if (place === 'はなばたけ' || i % 8 === 0) flower(x, y, .18 + rand() * .4, i % 2 ? cream : '#fa8d63');
+    if (!deep && !snow && (place === 'はなばたけ' || i % 8 === 0)) flower(x, y, .18 + rand() * .4, i % 2 ? cream : '#fa8d63');
   }
 
   // Mirror the stage, keeping the child's actual face unmirrored.
@@ -184,9 +318,80 @@ export function paint(canvas, scene, photo, page = 0) {
   const heroX = flip ? 666 : close ? 243 : 307;
   const palX = flip ? 249 : close ? 736 : 684;
   const airborne = pose === 'fly' || pose === 'jump';
-  const feet = pose === 'fly' ? 452 : airborne ? 535 : 610;
+  const feet = pose === 'fly' ? (close ? 520 : 452) : airborne ? 535 : 610;
   for (const x of [heroX, palX]) oval(x, 611, airborne ? 73 : 111, 17, '#573c472a');
   if (effect === 'tree') tree(489, 541, 1.46, '#3c9352', true);
+
+  // A few secondary subjects can appear alongside the main sampled cue.
+  if (deep && line.includes('くじら')) at(side === 'right' ? 345 : 625, 125, .82, -.08, () => {
+    path('M-122 4 Q-175 9 -208 -47 Q-177 -52 -158 -28 Q-162 -67 -121 -69 Q-146 -23 -81 -23Z', navy);
+    oval(0, 0, 141, 77, navy);
+    oval(32, 33, 94, 37, '#bce5e4');
+    oval(78, -9, 7, 9, cream);
+    oval(77, -8, 4, 6, ink);
+    oval(-38, 36, 53, 16, '#356285', -.6);
+    path('M-7 -71 Q-12 -126 -55 -110 M0 -71 Q4 -128 44 -109', cream, 9);
+  });
+  const squirrels = effect === 'sleep' && line.includes('こりす');
+  if (squirrels) at(475, 579, 1, 0, () => {
+    oval(55, -60, 39, 63, '#ad572d', .54);
+    oval(0, -24, 54, 40, '#df843e');
+    oval(-38, -67, 12, 21, '#ad572d', .2);
+    oval(-68, -67, 12, 21, '#ad572d', -.2);
+    oval(-52, -36, 41, 36, '#df843e');
+    smile(-52, -33, .52, true);
+  });
+  if (line.includes('みずたまり') || line.includes('おつきさま')) {
+    oval(478, 642, 167, 41, '#55afc6');
+    oval(488, 641, 54, 33, '#ffec83');
+    path('M369 639 h73 M503 656 h62', cream, 5);
+  }
+  if (line.includes('おきゃくが')) for (let i = 0; i < 9; i++) {
+    at(45 + i * 109, 699 + (i % 2) * 21, .62, 0, () => {
+      const fur = [cream, '#a36549', '#ee9647'][i % 3];
+      for (const d of [-1, 1]) oval(49 * d, -34, 23, i % 3 ? 25 : 57, fur, d * .41);
+      oval(0, 0, 68, 62, fur);
+    });
+  }
+  if (effect === 'tracks') {
+    for (let i = 0; i < 9; i++) at(486 + Math.sin(i) * 30, 683 - i * 26, 1 - i * .06, .25 * Math.cos(i), () => {
+      oval(0, 0, 12, 10, '#986040');
+      for (const x of [-11, 0, 11]) oval(x, -12, 4, 5, '#986040');
+    });
+  }
+  if (effect === 'shadow') {
+    at(480, 600, .9, .04, () => {
+      oval(0, -253, 89, 94, '#443951');
+      path('M-41 -188 L-73 -53 H73 L41 -188Z', '#443951');
+      path('M-115 -209 L0 -129 111 -194 M-50 0 L0 -101 51 0', '#443951', 29);
+    });
+  }
+  if (effect === 'door') {
+    path('M346 551 V240 C346 40 614 40 614 240 V551Z', '#ab6043');
+    path('M367 551 V240 C367 70 593 70 593 240 V551Z', '#5d5285');
+    for (let i = 0; i < 12; i++) star(390 + rand() * 176, 212 + rand() * 300, .25, cream);
+    path('M366 551 V225 L502 167 V583Z', '#239898');
+    oval(475, 388, 13, 13, gold);
+  }
+  if (effect === 'train') at(485, 317, .92, pose === 'fly' ? -.22 : 0, () => {
+    for (let i = 0; i < 3; i++) cloud(207 + i * 79, -123 - i * 28, .35 + i * .11);
+    path('M-330 -94 H-125 V104 H-330Z M-99 -94 H81 V104 H-99Z M78 -18 H292 V104 H78Z', red);
+    path('M-340 -87 H-116 M-108 -87 H93 M208 -20 V-97 M181 -97 H235', navy, 25);
+    for (const x of [-274, -179, -16]) oval(x, -16, 35, 39, cream);
+    for (const x of [-288, -168, -17, 109, 237]) {
+      oval(x, 106, 47, 47, navy);
+      oval(x, 106, 21, 21, gold);
+    }
+    path('M-13 106 H243', cream, 14);
+  });
+  if (effect === 'snowman') at(481, 536, 1, 0, () => {
+    oval(0, -86, 98, 98, 'white');
+    oval(0, -224, 80, 80, 'white');
+    path('M-63 -269 L-48 -340 H41 L61 -269Z M-64 -161 H64 V-137 H-64Z', red);
+    for (const x of [-28, 28]) oval(x, -234, 6, line.includes('めを　とじ') ? 2 : 8, ink);
+    path('M-6 -226 L40 -209 -7 -204Z', '#fa8029');
+    for (const y of [-96, -45]) oval(0, y, 10, 10, navy);
+  });
 
   function smile(x, y, size, sleepy = false) {
     at(x, y, size, 0, () => {
@@ -201,7 +406,7 @@ export function paint(canvas, scene, photo, page = 0) {
       path('M-10 12 Q0 26 10 12', ink, 4);
     });
   }
-  at(heroX, feet, close ? 1.23 : 1, (pose === 'fly' ? .42 : pose === 'run' ? .22 : pose === 'look' ? -.12 : 0) * (flip ? -1 : 1), () => {
+  at(heroX, feet, close ? 1.23 : 1, (pose === 'fly' ? .23 : pose === 'run' ? .22 : pose === 'look' ? -.12 : 0) * (flip ? -1 : 1), () => {
     for (const d of [-1, 1]) {
       const x = d * (airborne || pose === 'run' ? 73 : 34);
       path('M' + d * 28 + ' -77 L' + x + ' -19', navy, 29);
@@ -234,7 +439,7 @@ export function paint(canvas, scene, photo, page = 0) {
     c.restore();
   });
 
-  at(palX, feet, close ? 1.07 : .94, effect === 'sleep' ? .38 : airborne ? -.18 : .06, () => {
+  at(palX, feet, close ? 1.07 : .94, effect === 'sleep' && !squirrels ? .38 : airborne ? -.18 : .06, () => {
     const tint = { うさぎ: cream, くま: '#ab6338', ねこ: '#f7a445', きつね: '#ea7033', ぱんだ: '#fff9e6', たぬき: '#c89769' }[friend];
     const mask = ['ぱんだ', 'たぬき'].includes(friend);
     for (const d of [-1, 1]) {
@@ -259,7 +464,7 @@ export function paint(canvas, scene, photo, page = 0) {
     oval(0, -211, 116, 94, tint);
     oval(0, -185, 74, 56, '#fff8db');
     if (mask) for (const d of [-1, 1]) oval(d * 40, -211, 28, 30, '#785449');
-    smile(0, -204, 1.32, effect === 'sleep');
+    smile(0, -204, 1.32, effect === 'sleep' && !squirrels);
     oval(0, -195, 10, 7, ink);
   });
   if (effect === 'seed') {
@@ -267,10 +472,23 @@ export function paint(canvas, scene, photo, page = 0) {
     path('M487 568 V502', green, 9);
     for (const d of [-1, 1]) oval(487 + d * 25, 503, 17, 34, green, d);
   }
-  if (effect === 'item') item(480, pose === 'give' ? 450 : 261, 1.08);
-  if (effect === 'many') for (let i = 0; i < 9; i++) item(71 + i * 103, 49 + rand() * 90, .54 + rand() * .53);
+  if (effect === 'item') item(480, pose === 'give' ? 450 : airborne ? 355 : 261, 1.24);
+  if (effect === 'bubbles' && line.includes('てがみ')) {
+    oval(480, 292, 94, 94, '#fff9ff77');
+    c.strokeStyle = cream;
+    c.lineWidth = 5;
+    c.stroke();
+    item(480, 292, 1.15, 'てがみ');
+  }
+  if (effect === 'buns') for (let i = 0; i < 7; i++) item(91 + i * 128, 70 + rand() * 67, .85, 'ぱん');
+  if (effect === 'fish') for (let i = 0; i < 4; i++) fish(110 + i * 222, 90 + rand() * 68, 1.3, red);
+  if (effect === 'halves') for (const d of [-1, 1]) at(480 + d * 36, 453, .95, d * .26, () => {
+    oval(0, 0, 30, 42, red);
+    oval(-5 * d, 0, 25, 37, cream);
+    oval(-10 * d, -3, 4, 9, ink);
+  });
   if (effect === 'notes' || effect === 'sleep') {
-    for (let i = 0; i < 4; i++) at(effect === 'sleep' ? palX + i * 36 - 60 : 127 + i * 225, 168 - i * 31, .78, .23, () => {
+    for (let i = 0; i < 4; i++) at(effect === 'sleep' ? (squirrels ? 463 : palX) + i * 36 - 60 : 127 + i * 225, (squirrels ? 452 : 168) - i * 31, .78, .23, () => {
       if (effect === 'sleep') path('M-18 -20 H18 L-18 20 H18', navy, 9);
       else {
         const color = [red, green, navy, red][i];
@@ -289,7 +507,7 @@ export function paint(canvas, scene, photo, page = 0) {
     });
   }
   if (effect === 'stars' || dusk) for (let i = 0; i < 15; i++) star(rand() * 960, rand() * 228, .17 + rand() * .29, cream);
-  for (const x of [24, 916]) {
+  if (!indoors && !station && !moon && !snow && !deep) for (const x of [24, 916]) {
     for (let i = 0; i < 17; i++) {
       oval(x + rand() * 139 - 60, 719, 21, 42 + rand() * 101, i % 2 ? green : '#42936a', rand() * 2 - 1);
     }
