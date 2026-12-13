@@ -1,7 +1,9 @@
 // Adapted from the Sandbox kids-ai-quiz QGR1 CPU runtime (MIT).
 // A single autoregressive GRU layer, exported from torch.nn.GRU in r/z/n
 // order. Expand int8 rows once for fast scalar CPU inference in a worker.
-export const modelURL = new URL('./story-v2.bin', import.meta.url);
+import { minPages, maxPages } from './limits.mjs';
+
+export const modelURL = new URL('./story-v3.bin', import.meta.url);
 export const modelByteLimit = 512 * 1024;
 
 export function loadModel(buffer) {
@@ -100,7 +102,7 @@ export function loadModel(buffer) {
       state.fill(0);
       let token = 1, titleId;
       const fields = [];
-      for (let field = 0; field < 7; field++) {
+      for (let field = 0; field <= maxPages; field++) {
         const start = performance.now();
         const words = [];
         do {
@@ -111,11 +113,20 @@ export function loadModel(buffer) {
           if (opening) titleId = token;
           if (token < 4) break;
           words.push(vocab[token]);
-        } while (words.length < 20);
-        if (token !== (field === 6 ? 2 : 3)) return null;
+        } while (words.length < 8);
+        if (token !== 2 && token !== 3) return null;
+        if (field) {
+          // The last phrase carries its punctuation and illustration cues.
+          const tail = words.pop()?.split(':');
+          if (tail?.length !== 4) return null;
+          const [text, pose, cue, place] = tail;
+          const side = ['left', 'right', 'close'][Math.floor(random() * 3)];
+          words.push(text.slice(0, -1), text.at(-1), pose + ':' + cue, place, side);
+        }
         fields.push({ words, ms: performance.now() - start });
+        if (token === 2) return parse(fields, titleId);
       }
-      return parse(fields, titleId);
+      return null; // Never truncate a continuation into an ending.
     },
   };
 }
@@ -131,11 +142,12 @@ export function generateBook(model, recent, random = Math.random) {
 export const places = 'もり うみべ おか はなばたけ ゆきやま くものうえ うみのそこ えき おしろ つき まち としょかん ぱんや'.split(' ');
 const friends = ['うさぎ', 'くま', 'ねこ', 'きつね', 'ぱんだ', 'たぬき'];
 export const props = 'おうかん かい かがみ すず たいこ たこ てがみ はな ぱん ふうせん ふで ふね ほし ほん ぼうし りんご'.split(' ');
-export const effects = 'bubbles buns clear door fish halves notes rain rainbow seed shadow sleep snowman stars sunset tracks train tree'.split(' ');
+export const effects = 'bubbles buns clear door fish halves meal notes rain rainbow seed shadow sleep snowman stars sunset tracks train tree'.split(' ');
 
 // References are literal. The worker never sees the name or image.
 export function parse(fields, titleId) {
-  if (fields.length !== 7) return null;
+  const count = fields.length - 1;
+  if (count < minPages || count > maxPages) return null;
   const header = fields[0].words;
   const [title, start, friend] = header.map(word => word.slice(1));
   if (header.length !== 3 || header.map(word => word[0]).join('') !== '!@+'
@@ -144,7 +156,7 @@ export function parse(fields, titleId) {
   let place = start;
   for (const { words, ms } of fields.slice(1)) {
     const stop = words.at(-4);
-    if (words.length < 5 || !(stop === '。' || (stop === '…' && pages.length < 5))) return null;
+    if (words.length < 5 || !(stop === '。' || (stop === '…' && pages.length + 1 < count))) return null;
     const [direction, location, side] = words.slice(-3);
     const [pose, cue, extra] = direction.split(':');
     const prop = props.includes(cue) ? cue : null;
@@ -160,6 +172,6 @@ export function parse(fields, titleId) {
         || /[「」]/u.test(line.replace(/「[^「」]+」/gu, ''))) return null;
     pages.push({ place, friend, prop: effect === 'tree' ? 'りんご' : prop, pose, effect, side, line, ms });
   }
-  if (!pages[0].line.includes('$H') || new Set(pages.map(p => p.line)).size !== 6) return null;
+  if (!pages[0].line.includes('$H') || new Set(pages.map(p => p.line)).size !== count) return null;
   return { title, titleId, friend, pages, headerMs: fields[0].ms };
 }
