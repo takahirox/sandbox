@@ -10,6 +10,48 @@ name, create a book and turn pages with the buttons, arrows or a horizontal
 swipe. The repeat button reuses the current portrait and name.
 The book logo returns to setup.
 
+## Bedtime read-aloud
+
+Press **よみきかせ** in a new or saved book to start at the current page.
+On a spread, the underlined text follows the voice from left to right.
+Rotating the screen keeps the same page. **ひとやすみ** pauses and
+**つづきから** restarts the interrupted page. Pausing between pages keeps
+the next page ready. **とめる**, a manual turn or leaving the reader stops
+playback. At the end, **もういちど** starts the book from page one.
+
+The [reader's speech controls](../projects/ai-picture-book/narration.mjs)
+use Web Speech synthesis. Opening a book requests the browser's voice list.
+Before each page the reader explicitly selects a Japanese
+[voice](https://developer.mozilla.org/en-US/docs/Web/API/SpeechSynthesisUtterance/voice)
+with [`localService`](https://developer.mozilla.org/en-US/docs/Web/API/SpeechSynthesisVoice/localService)
+set to true. This relies on the browser and OS to identify local engines.
+Only the page text, including any name in it, goes to that voice. There is
+no default-voice fallback, speech server, audio storage or additional
+model download. The gallery never queries speech APIs.
+
+Voice availability and pronunciation vary by device. If the list is still
+loading, tap again later. If needed, install a Japanese offline voice in
+the device settings. Reading by hand works throughout. The app keeps one
+short utterance at a time at 0.85× speed, with a 750 ms gap between pages.
+It stops on a speech error or after 30 seconds without completion. This
+limits queued work and memory use. The system synthesizer and keeping the
+screen lit still consume battery.
+
+Some [Android browsers](https://github.com/mdn/browser-compat-data/blob/main/api/SpeechSynthesis.json)
+end an utterance on native pause, so the app cancels it and remembers the
+page. Speech can continue in the background while the browser runs the
+voice, events and timers. Locking the screen or switching apps may
+interrupt speech or [suspend the page](https://developer.chrome.com/docs/web-platform/page-lifecycle-api).
+A browser freeze event pauses playback. Page exit cancels it. There is no
+wake lock or guarantee of screen-off playback.
+
+Run `node --test tests/ai-picture-book.test.mjs` for deterministic speech
+and reader checks. In a separate headless Chromium 153 check on macOS, a
+saved two-page Japanese sample played with the browser context offline.
+Both local utterances emitted start and end events and the reader displayed
+**おしまい** on page two. This checks the browser integration without rating
+voice quality or testing a physical phone.
+
 ## What changed for [#81](https://github.com/takahirox/sandbox/issues/81)
 
 In the [first version](https://github.com/takahirox/sandbox/blob/2fc6b43021b5c93e1c7ba84c6a90e7d35a75e340/docs/ai-picture-book.md)
@@ -101,8 +143,10 @@ extra motivations, better page breaks and broader sampled actions.
   The worker never receives either. Original files, EXIF, pixel samples and
   drawing parameters are never saved in a book.
 - Only **ほんだなに いれる** writes a book. An IndexedDB transaction stores
-  its title, six texts, image descriptions and six flattened 960 × 720 JPEGs,
-  plus a cover entry using the first image. The shelf holds 12 books with
+  its title, each page's text, image description and flattened 960 × 720 JPEG,
+  plus a cover entry using the first image. The current model generates six
+  pages. Saving, navigation and narration use the actual page count, including
+  a possible single final page on wide screens. The shelf holds 12 books with
   at most 512 KiB per image. A full shelf refuses insertion. Each delete
   requires confirmation. Reopening reads the saved bytes without invoking
   generation. Browser storage can be blocked, cleared or evicted. Anyone
