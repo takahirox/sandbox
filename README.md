@@ -40,8 +40,8 @@ The [walk to hospital](projects/walk-to-hospital/index.html) toy uses large arro
 buttons (tap or hold) and keyboard arrows to walk, arrive, and play again.
 The [Japanese three-choice quiz](docs/kids-ai-quiz.md) uses a small trained
 language model to generate and check rounds in the browser.
-The [Japanese picture book](docs/ai-picture-book.md) illustrates a local story
-with a photo and saves favorite books on this device.
+The [Japanese picture book](docs/ai-picture-book.md) draws a character from a
+photo, generates a story locally and saves favorite books on this device.
 The [Persistent Counter](docs/persistent-counter.md) adds a small Cloudflare
 Worker, Durable Object, WebSocket, and D1 backend while keeping its frontend in
 this static project layout.

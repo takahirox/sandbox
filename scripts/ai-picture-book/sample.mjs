@@ -1,19 +1,21 @@
-// Reuse the app's drawn stand-in, with a distinctive blue cap. No camera or disk input.
-export async function prepare(page, name = 'そら') {
-  const png = await page.evaluate(() => {
+// Four fictional, photo-like portraits in reading order. Only test tools load this file.
+import { readFile } from 'node:fs/promises';
+
+export async function portraitFile(page, index = 0) {
+  const sheet = await readFile(new URL('./portraits.jpg', import.meta.url));
+  const png = await page.evaluate(async ({ bytes, index }) => {
+    const bitmap = await createImageBitmap(new Blob([bytes]));
     const face = document.createElement('canvas');
-    face.width = face.height = 192;
-    const c = face.getContext('2d');
-    c.drawImage(document.querySelector('#preview'), 211, 249, 192, 192, 0, 0, 192, 192);
-    c.fillStyle = '#26549c';
-    c.fillRect(0, 0, 192, 46);
-    c.fillStyle = '#75bbdf';
-    c.fillRect(0, 39, 192, 14);
+    const size = face.width = face.height = bitmap.width / 2;
+    face.getContext('2d').drawImage(bitmap, -(index % 2) * size, -Math.floor(index / 2) * size);
+    bitmap.close();
     return face.toDataURL().split(',')[1];
-  });
-  await page.locator('#file').setInputFiles({
-    buffer: Buffer.from(png, 'base64'), name: 'sample.png', mimeType: 'image/png',
-  });
+  }, { bytes: new Uint8Array(sheet), index });
+  return { buffer: Buffer.from(png, 'base64'), name: 'sample.png', mimeType: 'image/png' };
+}
+
+export async function prepare(page, name = 'そら', index = 0) {
+  await page.locator('#file').setInputFiles(await portraitFile(page, index));
   await page.click('#use');
   await page.fill('#name', name);
 }

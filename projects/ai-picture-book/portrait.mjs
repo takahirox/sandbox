@@ -1,4 +1,5 @@
-// Keep only a small, metadata-free center crop for this session.
+import { fromCrop } from './character.mjs';
+
 export function setupPortrait(accept, report) {
   const find = selector => document.querySelector(selector);
   const dialog = find('#portrait');
@@ -20,6 +21,7 @@ export function setupPortrait(accept, report) {
     source = drag = null;
     crop.getContext('2d').clearRect(0, 0, 384, 384);
     file.value = '';
+    find('#retry').textContent = '';
     dialog.close();
   }
   function fail() {
@@ -132,10 +134,19 @@ export function setupPortrait(accept, report) {
     }
   };
   find('#use').onclick = () => {
-    const photo = document.createElement('canvas');
-    photo.width = photo.height = 256;
-    photo.getContext('2d').drawImage(crop, 0, 0, 256, 256);
+    let character;
+    try {
+      character = fromCrop(crop);
+    } catch {
+      close();
+      report('にがおえを つくれません。べつの ブラウザで ためしてね。');
+      return;
+    }
+    if (!character) {
+      find('#retry').textContent = 'かおを まえに むけて、めを せんに あわせて もういちど。';
+      return;
+    }
     close();
-    accept(photo);
+    accept(character);
   };
 }
