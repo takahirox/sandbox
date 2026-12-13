@@ -82,7 +82,7 @@ async function open(t, init, model) {
     const file = url.pathname.slice(root.length);
     if (url.origin !== preview.origin || !url.pathname.startsWith(root) || url.search
         || !['', 'app.mjs', 'shelf.mjs', 'portrait.mjs', 'character.mjs', 'art.mjs', 'style.css',
-          'model.mjs', 'worker.mjs', 'story-v2.bin'].includes(file) || req.method() !== 'GET') {
+          'model.mjs', 'worker.mjs', 'story-v2.bin', 'narration.mjs'].includes(file) || req.method() !== 'GET') {
       errors.push('unexpected network request');
       return route.abort();
     }
@@ -112,7 +112,209 @@ async function fits(page, width, height, count) {
   const pic = await page.locator('article img').first().boundingBox();
   const text = await page.locator('article p').first().boundingBox();
   assert.ok(pic.width > 220 && pic.height > 140 && text.y >= pic.y + pic.height - 1);
+  for (const button of await page.locator('#narration button:visible').all()) {
+    const box = await button.boundingBox();
+    assert.ok(box.width >= 44 && box.height >= 44 && box.x >= 0 && box.x + box.width <= width);
+  }
 }
+
+function speechFixture() {
+  const local = { lang: 'ja-JP', localService: true };
+  const voices = [{ lang: 'ja-JP', localService: false, default: true },
+    { lang: 'ja' }, { lang: 'en-US', localService: true }, local];
+  window.SpeechSynthesisUtterance = class {
+    constructor(text) { this.text = text; }
+  };
+  const speech = window.speech = {
+    voices, log: [], violations: [], current: null,
+    getVoices() { return this.voices; },
+    speak(u) {
+      if (this.current) this.violations.push('overlap');
+      if (u.voice !== local || u.lang !== 'ja-JP' || !(u.rate > .5 && u.rate < 1)) this.violations.push('voice');
+      if (this.broken) throw Error();
+      this.log.push(u.text);
+      // Keep copies to simulate events already queued before cancellation.
+      this.current = { end: u.onend, error: u.onerror };
+    },
+    cancel() {
+      if (this.current) {
+        this.late = this.current;
+        this.current = null;
+        this.late.error();
+      }
+    },
+    finish() {
+      const done = this.current;
+      this.current = null;
+      done.end();
+      done.end();
+      done.error();
+    },
+  };
+  Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: speech });
+}
+
+async function speechState(page) {
+  const { log, playing, violations } = await page.evaluate(() =>
+    ({ log: speech.log, playing: !!speech.current, violations: speech.violations }));
+  assert.deepEqual(violations, []);
+  return [log, playing];
+}
+
+test('only a gesture narrates a new book, pause retains progress and turns or exit cancel stale speech', async t => {
+  const { page } = await open(t, speechFixture);
+  await prepare(page);
+  await page.click('#make');
+  await page.click('#next');
+  const second = await page.textContent('article p');
+  assert.deepEqual(await speechState(page), [[], false]);
+  await page.clock.install();
+  await page.getByRole('button', { name: 'よみきかせ' }).click();
+  await page.click('#narrate');
+  assert.deepEqual(await speechState(page), [[second], false]);
+  await page.getByRole('button', { name: 'つづきから' }).click();
+  await page.evaluate(() => speech.late.end());
+  await page.clock.fastForward(1000);
+  assert.deepEqual(await speechState(page), [[second, second], true]);
+  await page.evaluate(() => {
+    speech.finish();
+    document.querySelector('#narrate').click();
+  });
+  await page.clock.fastForward(31000);
+  assert.equal(await page.textContent('#position'), '2 / 6');
+  await page.click('#narrate');
+  const third = await page.textContent('article p');
+  assert.equal(await page.textContent('#position'), '3 / 6');
+  await page.keyboard.press('ArrowLeft');
+  assert.deepEqual(await speechState(page), [[second, second, third], false]);
+  await page.click('#narrate');
+  await page.click('#stop');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'narrate');
+  await page.evaluate(() => speech.late.end());
+  await page.clock.fastForward(1000);
+  assert.deepEqual(await speechState(page), [[second, second, third, second], false]);
+  await page.click('#narrate');
+  await page.click('#library');
+  assert.equal((await speechState(page))[1], false);
+  await page.click('#resume');
+  await page.evaluate(() => speech.late.end());
+  await page.clock.fastForward(1000);
+  assert.equal(await page.textContent('#position'), '2 / 6');
+  assert.equal(await page.textContent('#narrate'), 'よみきかせ');
+  await page.click('#narrate');
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  assert.ok(await page.isHidden('#reader'));
+  assert.deepEqual(await speechState(page), [[second, second, third, second, second, second], false]);
+});
+
+test('saved books narrate both sides in order through rotation and an odd last page, then replay', async t => {
+  const { page, paths } = await open(t, speechFixture);
+  const lines = await page.evaluate(async () => {
+    const shelf = await import('./shelf.mjs');
+    const image = await new Promise(r => document.querySelector('#preview').toBlob(r, 'image/jpeg'));
+    const texts = ['いち', 'に', 'さん', 'よん', 'ご', 'ろく', 'なな'];
+    await shelf.store({ title: 'かず', pages: texts.map(text => ({ text, image })) });
+    await shelf.store({ title: 'よる', pages: [{ text: 'おやすみ', image }] });
+    return texts;
+  });
+  await page.click('#library');
+  await page.getByRole('button', { name: 'かず', exact: true }).click();
+  await fits(page, 820, 412, 2);
+  await page.click('#next');
+  assert.deepEqual(await speechState(page), [[], false]);
+  await page.clock.install();
+  await page.click('#narrate');
+  for (let index = 2; index < lines.length; index++) {
+    assert.deepEqual(await speechState(page), [lines.slice(2, index + 1), true]);
+    assert.equal(await page.textContent('article[aria-current=page] p'), lines[index]);
+    if (index === 2) await fits(page, 820, 412, 2);
+    if (index === 3) {
+      assert.equal(await page.textContent('#position'), '3–4 / 7');
+      await fits(page, 320, 640, 1);
+      assert.equal(await page.textContent('#position'), '4 / 7');
+      await fits(page, 1280, 720, 2);
+    }
+    await page.evaluate(() => speech.finish());
+    await page.clock.fastForward(1000);
+  }
+  assert.equal(await page.textContent('#position'), '7 / 7');
+  assert.ok(await page.isDisabled('#next'));
+  assert.equal(await page.locator('article').count(), 1);
+  await page.clock.fastForward(60000);
+  assert.deepEqual(await speechState(page), [lines.slice(2), false]);
+  await page.getByRole('button', { name: 'もういちど', exact: true }).click();
+  assert.equal(await page.textContent('#position'), '1–2 / 7');
+  await page.evaluate(() => {
+    speech.finish();
+    document.querySelector('#next').click();
+  });
+  await page.clock.fastForward(2000);
+  assert.deepEqual(await speechState(page), [[...lines.slice(2), lines[0]], false]);
+  await page.click('#narrate');
+  await page.evaluate(() => document.dispatchEvent(new Event('freeze')));
+  assert.equal(await page.textContent('#narrate'), 'つづきから');
+  assert.equal((await speechState(page))[1], false);
+  await page.click('#narrate');
+  await page.click('#library');
+  await page.getByRole('button', { name: 'よる', exact: true }).click();
+  await page.waitForSelector('#reader');
+  assert.equal(await page.textContent('#position'), '1 / 1');
+  assert.equal((await speechState(page))[1], false);
+  await page.click('#narrate');
+  await page.evaluate(() => { speech.late.end(); speech.late.error(); });
+  await page.clock.fastForward(1000);
+  assert.deepEqual(await speechState(page), [[...lines.slice(2), lines[0], lines[2], lines[2], 'おやすみ'], true]);
+  await page.evaluate(() => speech.finish());
+  assert.equal(await page.textContent('#speech-status'), 'おしまい');
+  assert.ok(!paths.some(path => /worker|model|bin/.test(path)));
+});
+
+test('no API, remote or missing voices, thrown, failed and stalled speech leave manual reading usable', async t => {
+  const { page } = await open(t, speechFixture);
+  // Exercise a different worker output length without changing the six-page model.
+  await page.evaluate(async () => {
+    const { sample } = await import('./art.mjs');
+    window.Worker = class {
+      postMessage() {
+        const pages = ['おはよう。', 'おやすみ。'].map(line => ({ ...sample, line }));
+        this.onmessage({ data: { title: 'もり', titleId: 1, pages } });
+      }
+      terminate() {}
+    };
+  });
+  await prepare(page);
+  await page.click('#make');
+  await page.waitForSelector('article img');
+  assert.equal(await page.getAttribute('progress', 'max'), '2');
+  await page.clock.install();
+  const first = await page.textContent('article p');
+  await page.evaluate(() => { delete window.speechSynthesis; });
+  await page.click('#narrate');
+  assert.ok(await page.textContent('#speech-status'));
+  await page.evaluate(() => {
+    window.speechSynthesis = speech;
+    speech.local = speech.voices.pop();
+  });
+  await page.click('#narrate');
+  assert.deepEqual(await speechState(page), [[], false]);
+  await page.evaluate(() => { speech.voices.push(speech.local); speech.broken = true; });
+  await page.click('#narrate');
+  await page.evaluate(() => { speech.broken = false; });
+  await page.click('#narrate');
+  await page.evaluate(() => speech.current.error());
+  assert.ok(await page.textContent('#speech-status'));
+  await page.click('#narrate');
+  await page.clock.fastForward(31000);
+  assert.ok(await page.textContent('#speech-status'));
+  await page.click('#narrate');
+  await page.evaluate(() => { speech.voices.pop(); speech.finish(); });
+  await page.clock.fastForward(1000);
+  assert.deepEqual(await speechState(page), [[first, first, first], false]);
+  assert.ok(await page.textContent('#speech-status'));
+  await page.click('#next');
+  assert.equal(await page.textContent('#position'), '2 / 2');
+  assert.equal(await page.textContent('#speech-status'), '');
+});
 
 async function snapshot(page) {
   await page.waitForSelector('article img');
@@ -277,7 +479,7 @@ test('gallery is inert, deterministic and never consults a camera, model or play
   const { page, paths } = await open(t, () => {
     window.__sandboxCapture = true;
     window.access = [];
-    for (const key of ['localStorage', 'sessionStorage', 'indexedDB', 'Worker']) {
+    for (const key of ['localStorage', 'sessionStorage', 'indexedDB', 'Worker', 'speechSynthesis', 'SpeechSynthesisUtterance']) {
       Object.defineProperty(window, key, { get() { window.access.push(key); } });
     }
     navigator.mediaDevices.getUserMedia = () => window.access.push('camera');
@@ -288,6 +490,7 @@ test('gallery is inert, deterministic and never consults a camera, model or play
   const original = await images();
   assert.equal(original.length, 2);
   assert.ok(await page.evaluate(() => document.body.inert));
+  assert.ok(await page.isHidden('#narrate'));
   assert.deepEqual(await page.evaluate(() => window.access), []);
   await page.reload();
   assert.ok((await images()).every((img, i) => img === original[i]));

@@ -38,7 +38,7 @@
   </section>
   <section id="busy" hidden>
     <h1 tabindex="-1">おはなしを つくっているよ</h1>
-    <progress aria-label="できた ページ" max="6"></progress>
+    <progress aria-label="できた ページ"></progress>
     <button id="cancel">やめる</button>
   </section>
   <section id="reader" hidden>
@@ -47,12 +47,19 @@
       <button id="save"><svg><use href="#books"/></svg><span>ほんだなに いれる</span></button>
     </div>
     <div id="spread"></div>
-    <nav aria-label="ページ">
-      <button id="prev" aria-label="まえの ページ"><svg><use href="#arrow"/></svg></button>
-      <output id="position"></output>
-      <button id="next" aria-label="つぎの ページ"><svg><use href="#arrow"/></svg></button>
-    </nav>
-    <button id="again"></button>
+    <div class="controls">
+      <div id="narration" hidden>
+        <button id="narrate">よみきかせ</button>
+        <button id="stop" hidden>とめる</button>
+      </div>
+      <nav aria-label="ページ">
+        <button id="prev" aria-label="まえの ページ"><svg><use href="#arrow"/></svg></button>
+        <output id="position"></output>
+        <button id="next" aria-label="つぎの ページ"><svg><use href="#arrow"/></svg></button>
+      </nav>
+      <button id="again"></button>
+    </div>
+    <p id="speech-status" role="status"></p>
   </section>
   <section id="shelf" hidden>
     <h1 tabindex="-1">ほんだな</h1>

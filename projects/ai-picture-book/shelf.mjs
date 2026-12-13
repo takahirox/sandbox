@@ -34,7 +34,7 @@ export const remove = id => transaction('readwrite', (books, covers) => {
 });
 
 export async function store(book) {
-  if (book.pages.length !== 6 || book.pages.some(page => !(page.image instanceof Blob)
+  if (!Array.isArray(book.pages) || !book.pages.length || book.pages.some(page => !(page.image instanceof Blob)
       || page.image.type !== 'image/jpeg' || page.image.size > pageLimit)) throw Error();
   const id = crypto.randomUUID();
   const count = await transaction('readwrite', (books, covers) => {
