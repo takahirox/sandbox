@@ -1,6 +1,7 @@
 import { paint, sample } from './art.mjs';
 import { setupNarration } from './narration.mjs';
 import { setupPortrait } from './portrait.mjs';
+import { minPages, maxPages } from './limits.mjs';
 import * as shelf from './shelf.mjs';
 
 const find = selector => document.querySelector(selector);
@@ -124,7 +125,7 @@ function encode(scene, number) {
       canvas.width = 0;
       if (image && image.size <= shelf.pageLimit) resolve(image);
       else reject(Error());
-    }, 'image/jpeg', .9);
+    }, 'image/jpeg', .85);
   });
 }
 
@@ -148,8 +149,9 @@ function generate() {
       if (id !== revision) return;
       worker.terminate();
       worker = null;
-      if (!Array.isArray(data?.pages) || !data.pages.length) return fail();
+      if (!Array.isArray(data?.pages) || data.pages.length < minPages || data.pages.length > maxPages) return fail();
       progress.max = data.pages.length;
+      progress.value = 0;
       try {
         const pages = [];
         for (const scene of data.pages) {

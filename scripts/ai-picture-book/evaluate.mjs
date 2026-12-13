@@ -5,7 +5,8 @@ import { previewServer } from '../capture_screenshots.mjs';
 import { portraitFile, stream } from './sample.mjs';
 
 const samples = process.argv.includes('--samples');
-const server = await previewServer(process.argv[2] && !samples ? process.argv[2] : '.');
+const narrate = process.argv.includes('--narrate');
+const server = await previewServer(process.argv.slice(2).find(arg => !arg.startsWith('--')) || '.');
 const browser = await chromium.launch({ args: ['--enable-precise-memory-info'] });
 try {
   console.log(browser.version());
@@ -26,9 +27,11 @@ try {
     };
     const encode = HTMLCanvasElement.prototype.toBlob;
     HTMLCanvasElement.prototype.toBlob = function (done, ...args) {
+      const start = now();
       encode.call(this, blob => {
         const s = window.stats;
         const end = now() - window.started;
+        s.encodeMs += now() - start;
         s.render.push(end - (s.last || s.inferenceDone));
         s.last = end;
         s.jpegBytes += blob.size;
@@ -36,7 +39,7 @@ try {
       }, ...args);
     };
     window.measure = async selector => {
-      const s = window.stats = { render: [], jpegBytes: 0, frames: 0, gap: 0 };
+      const s = window.stats = { render: [], encodeMs: 0, jpegBytes: 0, frames: 0, gap: 0 };
       await frame();
       s.heapStart = performance.memory.usedJSHeapSize;
       if (selector === '#make') {
@@ -70,39 +73,61 @@ try {
     };
   });
   let seed;
-  if (samples) {
-    // Separate from timing runs. Reopen for each seed to clear title history.
-    await page.context().route('**/worker.mjs', async route => {
-      const response = await route.fetch();
-      const body = 'Math.random = (' + stream + ')(' + seed + ');\n' + await response.text();
-      await route.fulfill({ response, body });
-    });
-  }
-  for (let i = 0; i < 4; i++) {
+  // Fix only the random stream, including for timing runs.
+  await page.context().route('**/worker.mjs', async route => {
+    const response = await route.fetch();
+    const body = 'Math.random = (' + stream + ')(' + seed + ');\n' + await response.text();
+    await route.fulfill({ response, body });
+  });
+  const savedIds = [];
+  const seeds = samples ? [1, 2, 3] : narrate ? [1] : [1, 2, 3, 4];
+  for (const [i, draw] of seeds.entries()) {
+    seed = draw;
     if (!i || samples) {
-      seed = [2, 17, 23, 43][i];
       await page.goto(server.origin + '/sandbox/projects/ai-picture-book/');
       await page.fill('#name', 'そら');
       await page.locator('#file').setInputFiles(await portraitFile(page));
       await page.waitForSelector('#use:enabled');
     }
     const stats = await page.evaluate(sel => window.measure(sel), i && !samples ? '#again' : '#make');
+    await page.click('#save');
+    await page.getByText('ほぞんずみ').waitFor();
+    stats.saved = await page.evaluate(async ids => {
+      const shelf = await import('./shelf.mjs');
+      const cover = (await shelf.list()).find(c => !ids.includes(c.id));
+      const book = await shelf.read(cover.id);
+      const bytes = text => new TextEncoder().encode(text).length;
+      return { id: cover.id, cover: cover.image.size, text: bytes(book.title) + book.pages.reduce((n, p) => n + bytes(p.text + p.alt), 0),
+        images: book.pages.reduce((n, p) => n + p.image.size, 0) };
+    }, savedIds);
+    savedIds.push(stats.saved.id);
+    delete stats.saved.id;
+    if (stats.saved.images !== stats.jpegBytes) throw Error('saved JPEG sizes changed');
+    if (narrate) {
+      await page.context().setOffline(true);
+      const start = Date.now();
+      await page.click('#narrate');
+      await page.waitForSelector('#speech-status:not(:empty)', { timeout: 360000 });
+      console.log(await page.textContent('#speech-status'), Date.now() - start, await page.textContent('#position'));
+    }
     console.log(JSON.stringify(stats, (_, v) => typeof v === 'number' ? +v.toFixed(2) : v));
     if (samples) {
-      const jpg = await page.evaluate(async () => {
+      const jpg = await page.evaluate(async count => {
         const sheet = document.createElement('canvas');
         sheet.width = 960;
-        sheet.height = 480;
+        sheet.height = 240 * Math.ceil(count / 3);
         const c = sheet.getContext('2d');
-        for (let j = 0; j < 6; j++) {
+        c.fillStyle = '#fffcf0';
+        c.fillRect(0, 0, sheet.width, sheet.height);
+        for (let j = 0; j < count; j++) {
           const image = document.querySelector('article img');
           await image.decode();
           c.drawImage(image, j % 3 * 320, Math.floor(j / 3) * 240, 320, 240);
           document.querySelector('#next').click();
         }
         return sheet.toDataURL('image/jpeg', .88).split(',')[1];
-      });
-      await writeFile('docs/picture-book-' + (i + 1) + '.jpg', Buffer.from(jpg, 'base64'));
+      }, stats.model.pages.length);
+      await writeFile('docs/picture-book-long-' + seed + '.jpg', Buffer.from(jpg, 'base64'));
     }
   }
 } finally {

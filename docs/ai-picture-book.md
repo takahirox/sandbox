@@ -6,7 +6,7 @@ for local development. The camera and image chooser both lead to an oval
 guide. Center one front-facing head including the hair, line up both eyes
 with the dotted line, and use the slider to zoom. Drag or use arrow keys
 to move the picture. Check the illustrated preview after confirming. Enter a
-name, create a book and turn pages with the buttons, arrows or a horizontal
+name, create a 16–24-page book and turn pages with the buttons, arrows or a horizontal
 swipe. The repeat button reuses the current portrait and name.
 The book logo returns to setup.
 
@@ -52,7 +52,115 @@ Both local utterances emitted start and end events and the reader displayed
 **おしまい** on page two. This checks the browser integration without rating
 voice quality or testing a physical phone.
 
-## What changed for [#81](https://github.com/takahirox/sandbox/issues/81)
+## Longer stories for [#86](https://github.com/takahirox/sandbox/issues/86)
+
+See the [three complete illustrated books and measurements](picture-book-long.md)
+for the same child in different stories, including two takes on a sleepy train.
+
+The [offline teacher](../scripts/ai-picture-book/teacher.py) retains 32
+starting situations with two complications and two initial responses each.
+It now gives the child time to investigate. For example, when a rainbow
+loses its color, the child follows the missing colors into the rain and
+finds them inside droplets. The child can paint the rainbow back or turn
+the drops into colored bubbles. These decisions have consequences. A
+restored bridge can stretch too thin while trying to help a stranded
+traveler. Bubbles can reveal a fish whose entire sea is shrinking.
+
+Eighteen developments each branch again. Compatible paths meet at ten
+shared situations with alternative resolutions. A child and companion
+can dig a channel from a rock pool, for instance, then discover why a
+fish still won't leave. Its family needs a wider turn. Each training
+row follows one connected path, with variations in phrases, dialogue,
+places and companions. The Japanese material is original, written for
+this project. No external texts, weights, real names, photos or services
+are used. The teacher, art and exported weights are covered by the
+[project MIT license](../projects/ai-picture-book/LICENSE.txt).
+
+### Training and export
+
+[Training](../scripts/ai-picture-book/train_book.py) starts from random
+weights and predicts the next token over a whole book. The 25,600 examples
+span 16–24 pages, with 14,812 distinct rows including stage directions.
+A token groups up to three short Japanese phrases. The last group on
+each page includes punctuation, pose, object or effect and location
+change. Grouping keeps sequences within 76 tokens including boundaries,
+compared with 69 for six pages. This trades some freedom to recombine
+individual words for shorter inference and more context per step.
+
+The 1,344-token vocabulary, 64-wide embeddings and 160-unit GRU give
+410,880 parameters. The [QGR1 exporter](../scripts/kids-ai-quiz/train.py)
+quantizes each weight row to signed int8 with a float32 scale, retaining
+float32 biases. I used macOS arm64, Python 3.13.13, seed 86 for Python
+and PyTorch, four CPU threads, AdamW at 0.004, batches of 48, gradient
+norm clipping at 1 and 3,000 updates. The binary ships ready to use.
+Library and CPU differences may change the hash. When changing weights,
+update the asset version and worker digest together.
+
+```sh
+uv run --no-project --with torch==2.8.0 --with numpy==2.3.2 python scripts/ai-picture-book/train_book.py
+shasum -a 256 projects/ai-picture-book/story-v3.bin
+# 679cbcf0231b2a634a1092d1cc71a61e7e4183d091975b9daf1969c36bfabcaf
+node --test tests/ai-picture-book.test.mjs
+```
+
+### From a model draw to a book
+
+The [worker](../projects/ai-picture-book/worker.mjs) verifies the SHA-256
+digest before expanding the weights. The [decoder](../projects/ai-picture-book/model.mjs)
+samples the title, place, companion, text and illustration cues with
+temperature 0.85 and a cutoff of 3% of the peak weight. Framing is
+sampled independently. One recurrent state spans all page breaks.
+The model samples a newline to continue and an end token to finish.
+An early stop, unfinished final sentence or continuation after page 24
+rejects the proposal. The decoder checks line length, hiragana-centered
+text, quotes, supported cues, a named opening and distinct lines. It
+uses one companion throughout. There is no prescribed event sequence
+at inference. The offline teacher and training rows stay out of the site.
+
+At most eight steps per field, five attempts and a 15-second overall
+timer bound each job. The [app](../projects/ai-picture-book/app.mjs)
+binds the name literally. It reuses the [illustrated portrait](picture-book-portraits.md)
+on every page. After each [Canvas drawing](../projects/ai-picture-book/art.mjs)
+it yields to asynchronous JPEG encoding at quality 0.85, releases the
+canvas and checks for cancellation. The progress bar counts completed
+pages. The reader opens once all images are ready, keeping turns, saving
+and narration independent of generation. Failed jobs return to setup.
+
+## Local data and limits
+
+- Only same-project static assets are requested. The worker receives only
+  up to six recent title token numbers. It fetches the versioned model,
+  checks its SHA-256 and terminates after inference or cancellation. There are no user uploads, remote voices,
+  accounts, analytics, or cloud recovery. The gallery uses two fixed, inert
+  synthetic pages without starting a worker or opening storage.
+- Camera tracks stop on capture, cancel, exit or hiding the live preview,
+  including late grants. File input accepts JPEG, PNG and WebP up to 20 MiB,
+  with a 50-megapixel check **after** decode. Very large inputs can still
+  strain the browser decoder. The app clears the file input and closes the
+  bitmap and clears the editing canvas when editing ends. Only the drawing
+  parameters and name stay in memory for repeat books, cleared on page exit.
+  The worker never receives either. Original files, EXIF, pixel samples and
+  drawing parameters are never saved in a book.
+- Only **ほんだなに いれる** writes a book. An IndexedDB transaction stores
+  its title, each page's text, image description and flattened 960 × 720 JPEG,
+  plus a cover entry using the first image. Saving, navigation and narration use
+  the actual page count, including a possible single final page on wide
+  screens. The shelf holds 12 books with
+  at most 512 KiB per image and 6 MiB of page images per new book. Including
+  a separate copy of each cover this bounds new image storage at 78 MiB.
+  Browser overhead, titles and page text are extra. A full shelf refuses
+  insertion. Each delete requires confirmation. Reopening reads the saved
+  bytes without invoking
+  generation. Browser storage can be blocked, cleared or evicted. Anyone
+  sharing this browser profile and scripts on the same origin can potentially
+  read saved names and images. Six-page books reopen and narrate unchanged.
+  Some early books still include photographic faces. Returning to setup discards an unsaved book.
+
+## Historical comparison for [#81](https://github.com/takahirox/sandbox/issues/81)
+
+This section describes versions 1 and 2. For the code, weights, and
+reproduction commands in this historical report use
+[the six-page revision](https://github.com/takahirox/sandbox/tree/bd6d5f8345adf4d2fe8a4c9fe9df4450739d48ce).
 
 In the [first version](https://github.com/takahirox/sandbox/blob/2fc6b43021b5c93e1c7ba84c6a90e7d35a75e340/docs/ai-picture-book.md)
 a child always met a friend, played out one of eight situations and said
@@ -126,33 +234,6 @@ extra motivations, better page breaks and broader sampled actions.
    uses colors and proportions extracted once from the aligned crop. The same
    child wears a yellow hood throughout, with expressions that follow the
    generated pose and effect.
-
-## Local data and limits
-
-- Only same-project static assets are requested. The worker receives only
-  up to six recent title token numbers. It fetches the versioned model,
-  checks its SHA-256 and terminates after inference or cancellation. There are no user uploads, remote voices,
-  accounts, analytics, or cloud recovery. The gallery uses two fixed, inert
-  synthetic pages without starting a worker or opening storage.
-- Camera tracks stop on capture, cancel, exit or hiding the live preview,
-  including late grants. File input accepts JPEG, PNG and WebP up to 20 MiB,
-  with a 50-megapixel check **after** decode. Very large inputs can still
-  strain the browser decoder. The app clears the file input and closes the
-  bitmap and clears the editing canvas when editing ends. Only the drawing
-  parameters and name stay in memory for repeat books, cleared on page exit.
-  The worker never receives either. Original files, EXIF, pixel samples and
-  drawing parameters are never saved in a book.
-- Only **ほんだなに いれる** writes a book. An IndexedDB transaction stores
-  its title, each page's text, image description and flattened 960 × 720 JPEG,
-  plus a cover entry using the first image. The current model generates six
-  pages. Saving, navigation and narration use the actual page count, including
-  a possible single final page on wide screens. The shelf holds 12 books with
-  at most 512 KiB per image. A full shelf refuses insertion. Each delete
-  requires confirmation. Reopening reads the saved bytes without invoking
-  generation. Browser storage can be blocked, cleared or evicted. Anyone
-  sharing this browser profile and scripts on the same origin can potentially
-  read saved names and images. Older books still include photographic faces.
-  They reopen unchanged. Returning to setup discards an unsaved book.
 
 ## Reproduction
 

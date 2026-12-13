@@ -221,12 +221,13 @@ export function paint(canvas, scene, character, page = 0) {
   const indoors = library || bakery;
   const sea = place === 'うみべ', snow = place === 'ゆきやま', sky = place === 'くものうえ';
   const rain = effect === 'rain', dusk = effect === 'sunset';
+  const night = moon || (!deep && !indoors && (effect === 'stars' || (sky && effect === 'sleep')));
   const bg = c.createLinearGradient(0, 0, 0, 550);
-  bg.addColorStop(0, moon ? '#171742' : deep ? '#54d2cc' : dusk ? '#ed867b' : rain ? '#748ea6' : '#6bcfd7');
-  bg.addColorStop(1, moon ? '#565991' : deep ? '#09527c' : dusk ? '#ffe199' : '#fff4c2');
+  bg.addColorStop(0, night ? '#171742' : deep ? '#54d2cc' : dusk ? '#ed867b' : rain ? '#748ea6' : '#6bcfd7');
+  bg.addColorStop(1, night ? '#565991' : deep ? '#09527c' : dusk ? '#ffe199' : '#fff4c2');
   c.fillStyle = bg;
   c.fillRect(0, 0, 960, 720);
-  if (!rain && !moon && !deep) {
+  if (!rain && !night && !deep) {
     const x = side === 'right' ? 293 : 667;
     at(x, dusk ? 306 : 126, dusk ? 1.6 : 1, 0, () => {
       for (let i = 0; i < 14; i++) {
@@ -237,12 +238,19 @@ export function paint(canvas, scene, character, page = 0) {
     });
   }
   if (!moon && !deep) for (let i = 0; i < 4; i++) cloud(i * 287 + rand() * 90, 80 + rand() * 165, .55 + rand() * .72, rain ? '#cfdee6' : undefined);
-  if (effect === 'rainbow') {
+  if (effect === 'rainbow' || (prop === 'ふで' && /きいろを|あおを/.test(line))) {
+    const gap = /とぎれ|すけて|なくなった|たりない|きいろを|あおを/.test(line);
     ['#f5624b', '#ffbf40', '#fff7ae', '#69bb70', '#569dd8'].forEach((color, i) => {
-      c.beginPath();
-      c.arc(489, 416, 356 - i * 23, Math.PI, tau);
-      c.lineWidth = 24;
       c.strokeStyle = color;
+      c.lineWidth = 24;
+      c.beginPath();
+      const radius = 356 - i * 23;
+      c.arc(489, 416, radius, Math.PI, gap ? Math.PI * 1.43 : tau);
+      if (gap) {
+        c.stroke();
+        c.beginPath();
+        c.arc(489, 416, radius, Math.PI * 1.57, tau);
+      }
       c.stroke();
     });
   }
@@ -335,6 +343,12 @@ export function paint(canvas, scene, character, page = 0) {
   for (const x of [heroX, palX]) oval(x, 611, airborne ? 73 : 111, 17, '#573c472a');
   if (effect === 'tree') tree(489, 541, 1.46, '#3c9352', true);
 
+  if (sky && line.includes('まど')) {
+    oval(478, 136, 97, 97, cream);
+    oval(478, 136, 85, 85, '#329cab');
+    path('M414 133 q20 -16 40 0 t40 0 t40 0 M442 160 q20 -16 40 0 t40 0', cream, 5);
+    star(481, 103, .47);
+  }
   // A few secondary subjects can appear alongside the main sampled cue.
   if (deep && line.includes('くじら')) at(side === 'right' ? 345 : 625, 125, .82, -.08, () => {
     path('M-122 4 Q-175 9 -208 -47 Q-177 -52 -158 -28 Q-162 -67 -121 -69 Q-146 -23 -81 -23Z', navy);
@@ -366,6 +380,16 @@ export function paint(canvas, scene, character, page = 0) {
       oval(0, 0, 68, 62, fur);
     });
   }
+  if (/ありの|さいごの　あり/.test(line)) {
+    for (let i = 0; i < 10; i++) at(175 + i * 69, 654 + 17 * Math.sin(i), .9, 0, () => {
+      for (const x of [-9, 0, 9]) path(`M${x} 0 l-5 11`, ink, 3);
+      oval(-10, 0, 10, 7, ink);
+      oval(0, 0, 6, 5, ink);
+      oval(11, -5, 9, 9, ink);
+      path('M9 -9 l-4 -11 M12 -9 l9 -11', ink, 2);
+      oval(14, -6, 2, 2, cream);
+    });
+  }
   if (effect === 'tracks') {
     for (let i = 0; i < 9; i++) at(486 + Math.sin(i) * 30, 683 - i * 26, 1 - i * .06, .25 * Math.cos(i), () => {
       oval(0, 0, 12, 10, '#986040');
@@ -390,7 +414,12 @@ export function paint(canvas, scene, character, page = 0) {
     for (let i = 0; i < 3; i++) cloud(207 + i * 79, -123 - i * 28, .35 + i * .11);
     path('M-330 -94 H-125 V104 H-330Z M-99 -94 H81 V104 H-99Z M78 -18 H292 V104 H78Z', red);
     path('M-340 -87 H-116 M-108 -87 H93 M208 -20 V-97 M181 -97 H235', navy, 25);
-    for (const x of [-274, -179, -16]) oval(x, -16, 35, 39, cream);
+    for (const x of [-274, -179, -16]) {
+      const dreaming = line.includes('ほし');
+      oval(x, -16, 35, 39, dreaming ? navy : cream);
+      if (dreaming) star(x, -16, .42);
+      else if (line.includes('ゆめ')) path(`M${x - 18} -19 q18 19 36 0`, navy, 5);
+    }
     for (const x of [-288, -168, -17, 109, 237]) {
       oval(x, 106, 47, 47, navy);
       oval(x, 106, 21, 21, gold);
@@ -553,6 +582,14 @@ export function paint(canvas, scene, character, page = 0) {
     smile(0, -204, 1.32, effect === 'sleep' && !squirrels);
     oval(0, -195, 10, 7, ink);
   });
+  if (effect === 'meal') {
+    oval(480, 553, 114, 42, '#239898');
+    oval(480, 546, 106, 37, cream);
+    for (const d of [-1, 1]) {
+      item(480 + d * 46, 536, .62, 'ぱん');
+      item(480 + d * 15, 552, .41, 'りんご');
+    }
+  }
   if (effect === 'seed') {
     oval(486, 572, 53, 14, '#ab6338');
     path('M487 568 V502', green, 9);
@@ -566,6 +603,12 @@ export function paint(canvas, scene, character, page = 0) {
     const y = pose === 'give' ? 450 : airborne ? 355 : 261;
     item(480, clear(480, y, 80) ? y : 450, 1.24);
   }
+  if (!airborne && effect === 'stars' && /いと|せいざ|つないで/.test(line)) {
+    path('M338 95 L422 51 L486 134 L570 71 L633 123', cream, 5);
+    for (const [x, y] of [[338, 95], [422, 51], [486, 134], [570, 71], [633, 123]]) {
+      if (clear(x, y, 27)) star(x, y, .52);
+    }
+  }
   if (effect === 'bubbles' && line.includes('てがみ')) {
     oval(480, 292, 94, 94, '#fff9ff77');
     c.strokeStyle = cream;
@@ -577,7 +620,15 @@ export function paint(canvas, scene, character, page = 0) {
     const x = 91 + i * 128, y = 70 + rand() * 67;
     if (clear(x, y, 42)) item(x, y, .85, 'ぱん');
   }
-  if (effect === 'fish') for (let i = 0; i < 4; i++) {
+  if (sea && (effect === 'fish' || /すなを|ほりすすみ|まがりかど/.test(line))) {
+    const channel = /みぞ|みちが|まがりかど|ぬけました|あとから|かえれました/.test(line);
+    if (channel) path('M483 640 Q548 557 473 465', '#35b3ba', line.includes('せまい') ? 35 : 82);
+    oval(480, 637, 139, 46, '#35b3ba');
+    for (const d of [-1, 1]) oval(480 + d * 80, 578, 34, 26, '#766775', d * .4);
+    const escaped = /ぬけました|あとから|かえれました/.test(line);
+    fish(479, escaped ? 413 : 632, .83, red);
+    if (line.includes('あとから')) for (const x of [414, 462, 521]) fish(x, 639, .45, gold);
+  } else if (effect === 'fish') for (let i = 0; i < 4; i++) {
     const x = 110 + i * 222, y = 90 + rand() * 68;
     if (clear(x, y, 74)) fish(x, y, 1.3, red);
   }
@@ -586,6 +637,7 @@ export function paint(canvas, scene, character, page = 0) {
     oval(-5 * d, 0, 25, 37, cream);
     oval(-10 * d, -3, 4, 9, ink);
   });
+  if (effect === 'notes' && line.includes('かいの')) item(480, 451, 1.1, 'かい');
   if (effect === 'notes' || effect === 'sleep') {
     for (let i = 0; i < 4; i++) at(effect === 'sleep' ? (squirrels ? 463 : palX) + i * 36 - 60 : 127 + i * 225, (squirrels ? 452 : 168) - i * 31, .78, .23, () => {
       if (effect === 'sleep') path('M-18 -20 H18 L-18 20 H18', navy, 9);

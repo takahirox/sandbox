@@ -3,17 +3,27 @@ import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { chromium } from '../workers/persistent-counter/node_modules/playwright/index.mjs';
 import { previewServer } from '../scripts/capture_screenshots.mjs';
-import { prepare, portraitFile } from '../scripts/ai-picture-book/sample.mjs';
+import { prepare, portraitFile, stream } from '../scripts/ai-picture-book/sample.mjs';
 import { effects, generateBook, loadModel, modelByteLimit, modelURL, parse, places, props } from '../projects/ai-picture-book/model.mjs';
 
 test('real int8 model varies openings, actions and endings within the reading bounds', async () => {
   const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  // Boundary draws of the shipped model, with no history or target length.
+  for (const [draw, count] of [[75, 16], [105, 24]]) {
+    const book = model.generate(stream(draw));
+    assert.equal(book.pages.length, count);
+    assert.match(book.pages.at(-1).line, /。$/u);
+  }
   const openings = new Set(), actions = new Set(), endings = new Set(), texts = new Set();
+  const lengths = new Set();
   const recent = [];
   let seed = 78;
   for (let i = 0; i < 64; i++) {
     const book = model.generate(() => (seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 2 ** 32, recent);
-    assert.equal(book.pages.length, 6);
+    assert.ok(book.pages.length >= 16 && book.pages.length <= 24);
+    lengths.add(book.pages.length);
+    assert.match(book.pages.at(-1).line, /。$/u);
+    assert.equal(new Set(book.pages.map(p => p.line)).size, book.pages.length);
     assert.ok(!recent.includes(book.titleId));
     recent.unshift(book.titleId);
     if (recent.length > 6) recent.pop();
@@ -26,10 +36,11 @@ test('real int8 model varies openings, actions and endings within the reading bo
       assert.ok(p.effect === 'item' ? props.includes(p.prop) : effects.includes(p.effect));
     }
     openings.add(book.title);
-    actions.add(book.pages.slice(1, 5).map(p => p.effect).join());
-    endings.add(book.pages[5].effect);
+    actions.add(book.pages.slice(1, -1).map(p => p.effect).join());
+    endings.add(book.pages.at(-1).effect);
     texts.add(book.pages.map(p => p.line).join());
   }
+  assert.ok(lengths.size >= 4 && [...lengths].some(n => n % 2));
   assert.ok(openings.size >= 20 && actions.size >= 20 && endings.size >= 6 && texts.size >= 55);
 });
 
@@ -45,14 +56,17 @@ test('reject malformed, unsafe, unsupported, repeated and incomplete output', ()
   assert.throws(() => loadModel(new ArrayBuffer(24)));
   assert.throws(() => loadModel(new ArrayBuffer(modelByteLimit + 1)));
   const fields = [{ words: ['!おさんぽ', '@もり', '+くま'] },
-    ...Array.from({ length: 6 }, (_, i) => ({
+    ...Array.from({ length: 24 }, (_, i) => ({
       words: ['$Hと' + 'あ'.repeat(i + 4), '。', 'run:はな', i === 2 ? '@おか' : '=', 'left'],
     }))];
-  assert.equal(parse(fields).pages[5].place, 'おか');
+  assert.equal(parse(fields).pages.at(-1).place, 'おか');
+  assert.equal(parse(fields.slice(0, 17)).pages.length, 16);
+  assert.equal(parse(fields.slice(0, 16)), null);
+  assert.equal(parse([...fields, { words: ['まだつづきます', '。', 'run:はな', '=', 'left'] }]), null);
   assert.equal(parse(fields.slice(1)), null);
   for (const [row, col, bad] of [[0, 0, '!<b>'], [0, 1, '@?'], [0, 2, '+?'], [1, 0, 'なまえがないよ'],
     [2, 0, '<script>'], [2, 0, '$Xがいるよ'], [2, 0, '「とじてない'], [2, 0, 'あ'.repeat(53)],
-    [2, 0, fields[1].words[0]], [2, 2, 'run:unknown'], [2, 3, '@?'], [6, 1, '…']]) {
+    [2, 0, fields[1].words[0]], [2, 2, 'run:unknown'], [2, 3, '@?'], [24, 1, '…']]) {
     const copy = structuredClone(fields);
     copy[row].words[col] = bad;
     assert.equal(parse(copy), null, bad);
@@ -82,12 +96,12 @@ async function open(t, init, model) {
     const file = url.pathname.slice(root.length);
     if (url.origin !== preview.origin || !url.pathname.startsWith(root) || url.search
         || !['', 'app.mjs', 'shelf.mjs', 'portrait.mjs', 'character.mjs', 'art.mjs', 'style.css',
-          'model.mjs', 'worker.mjs', 'story-v2.bin', 'narration.mjs'].includes(file) || req.method() !== 'GET') {
+          'limits.mjs', 'model.mjs', 'worker.mjs', 'story-v3.bin', 'narration.mjs'].includes(file) || req.method() !== 'GET') {
       errors.push('unexpected network request');
       return route.abort();
     }
     paths.push(file);
-    if (model && file === 'story-v2.bin') return model(route);
+    if (model && file === 'story-v3.bin') return model(route);
     if (file === 'worker.mjs') {
       // Fix only the worker's random stream, still running the real trained weights.
       const response = await route.fetch();
@@ -166,6 +180,7 @@ test('only a gesture narrates a new book, pause retains progress and turns or ex
   await prepare(page);
   await page.click('#make');
   await page.click('#next');
+  const count = await page.getAttribute('progress', 'max');
   const second = await page.textContent('article p');
   assert.deepEqual(await speechState(page), [[], false]);
   await page.clock.install();
@@ -181,10 +196,10 @@ test('only a gesture narrates a new book, pause retains progress and turns or ex
     document.querySelector('#narrate').click();
   });
   await page.clock.fastForward(31000);
-  assert.equal(await page.textContent('#position'), '2 / 6');
+  assert.equal(await page.textContent('#position'), '2 / ' + count);
   await page.click('#narrate');
   const third = await page.textContent('article p');
-  assert.equal(await page.textContent('#position'), '3 / 6');
+  assert.equal(await page.textContent('#position'), '3 / ' + count);
   await page.keyboard.press('ArrowLeft');
   assert.deepEqual(await speechState(page), [[second, second, third], false]);
   await page.click('#narrate');
@@ -199,7 +214,7 @@ test('only a gesture narrates a new book, pause retains progress and turns or ex
   await page.click('#resume');
   await page.evaluate(() => speech.late.end());
   await page.clock.fastForward(1000);
-  assert.equal(await page.textContent('#position'), '2 / 6');
+  assert.equal(await page.textContent('#position'), '2 / ' + count);
   assert.equal(await page.textContent('#narrate'), 'よみきかせ');
   await page.click('#narrate');
   await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
@@ -212,7 +227,7 @@ test('saved books narrate both sides in order through rotation and an odd last p
   const lines = await page.evaluate(async () => {
     const shelf = await import('./shelf.mjs');
     const image = await new Promise(r => document.querySelector('#preview').toBlob(r, 'image/jpeg'));
-    const texts = ['いち', 'に', 'さん', 'よん', 'ご', 'ろく', 'なな'];
+    const texts = Array.from({ length: 21 }, (_, i) => 'ほし'.repeat(i + 1));
     await shelf.store({ title: 'かず', pages: texts.map(text => ({ text, image })) });
     await shelf.store({ title: 'よる', pages: [{ text: 'おやすみ', image }] });
     return texts;
@@ -229,21 +244,21 @@ test('saved books narrate both sides in order through rotation and an odd last p
     assert.equal(await page.textContent('article[aria-current=page] p'), lines[index]);
     if (index === 2) await fits(page, 820, 412, 2);
     if (index === 3) {
-      assert.equal(await page.textContent('#position'), '3–4 / 7');
+      assert.equal(await page.textContent('#position'), '3–4 / 21');
       await fits(page, 320, 640, 1);
-      assert.equal(await page.textContent('#position'), '4 / 7');
+      assert.equal(await page.textContent('#position'), '4 / 21');
       await fits(page, 1280, 720, 2);
     }
     await page.evaluate(() => speech.finish());
     await page.clock.fastForward(1000);
   }
-  assert.equal(await page.textContent('#position'), '7 / 7');
+  assert.equal(await page.textContent('#position'), '21 / 21');
   assert.ok(await page.isDisabled('#next'));
   assert.equal(await page.locator('article').count(), 1);
   await page.clock.fastForward(60000);
   assert.deepEqual(await speechState(page), [lines.slice(2), false]);
   await page.getByRole('button', { name: 'もういちど', exact: true }).click();
-  assert.equal(await page.textContent('#position'), '1–2 / 7');
+  assert.equal(await page.textContent('#position'), '1–2 / 21');
   await page.evaluate(() => {
     speech.finish();
     document.querySelector('#next').click();
@@ -271,21 +286,10 @@ test('saved books narrate both sides in order through rotation and an odd last p
 
 test('no API, remote or missing voices, thrown, failed and stalled speech leave manual reading usable', async t => {
   const { page } = await open(t, speechFixture);
-  // Exercise a different worker output length without changing the six-page model.
-  await page.evaluate(async () => {
-    const { sample } = await import('./art.mjs');
-    window.Worker = class {
-      postMessage() {
-        const pages = ['おはよう。', 'おやすみ。'].map(line => ({ ...sample, line }));
-        this.onmessage({ data: { title: 'もり', titleId: 1, pages } });
-      }
-      terminate() {}
-    };
-  });
   await prepare(page);
   await page.click('#make');
   await page.waitForSelector('article img');
-  assert.equal(await page.getAttribute('progress', 'max'), '2');
+  const count = await page.getAttribute('progress', 'max');
   await page.clock.install();
   const first = await page.textContent('article p');
   await page.evaluate(() => { delete window.speechSynthesis; });
@@ -312,7 +316,7 @@ test('no API, remote or missing voices, thrown, failed and stalled speech leave 
   assert.deepEqual(await speechState(page), [[first, first, first], false]);
   assert.ok(await page.textContent('#speech-status'));
   await page.click('#next');
-  assert.equal(await page.textContent('#position'), '2 / 2');
+  assert.equal(await page.textContent('#position'), '2 / ' + count);
   assert.equal(await page.textContent('#speech-status'), '');
 });
 
@@ -346,21 +350,27 @@ test('local portrait, literal name, turns, rotation, atomic save, reload without
   assert.ok(first[0].includes(name));
   assert.deepEqual(await page.evaluate(() => indexedDB.databases()), []);
   await fits(page, 390, 800, 1);
-  await page.mouse.move(320, 285);
-  await page.mouse.down();
-  await page.mouse.move(60, 290);
-  await page.mouse.up();
-  assert.equal(await page.textContent('#position'), '2 / 6');
+  const count = Number(await page.getAttribute('progress', 'max'));
+  assert.ok(count >= 16 && count <= 24);
+  assert.equal(await page.getAttribute('progress', 'value'), String(count));
+  const session = await page.context().newCDPSession(page);
+  const touch = (type, points) => session.send('Input.dispatchTouchEvent', { type, touchPoints: points });
+  await touch('touchStart', [{ x: 320, y: 285 }]);
+  await touch('touchMove', [{ x: 60, y: 290 }]);
+  await touch('touchEnd', []);
+  await session.detach();
+  assert.equal(await page.textContent('#position'), '2 / ' + count);
   await page.keyboard.press('ArrowRight');
   await fits(page, 820, 412, 2);
-  assert.equal(await page.textContent('#position'), '3–4 / 6');
-  await page.click('#next');
+  assert.equal(await page.textContent('#position'), '3–4 / ' + count);
+  for (let i = 4; i < count; i += 2) await page.keyboard.press('ArrowRight');
   assert.ok(await page.isDisabled('#next'));
-  await fits(page, 1280, 720, 2);
+  assert.equal(await page.textContent('#position'), (count % 2 ? count : (count - 1) + '–' + count) + ' / ' + count);
+  await fits(page, 1280, 720, count % 2 || 2);
   await page.click('#prev');
   await page.click('#save');
   await page.getByText('ほぞんずみ').waitFor();
-  assert.equal(paths.filter(path => path === 'story-v2.bin').length, 1);
+  assert.equal(paths.filter(path => path === 'story-v3.bin').length, 1);
   const savedKeys = await page.evaluate(async () => {
     const shelf = await import('./shelf.mjs');
     const [cover] = await shelf.list();
@@ -369,14 +379,14 @@ test('local portrait, literal name, turns, rotation, atomic save, reload without
       ...book.pages.map(p => [...Object.keys(p).sort(), p.image.type])];
   });
   assert.deepEqual(savedKeys, [['id', 'image', 'title'], ['pages', 'title'],
-    ...Array(6).fill(['alt', 'image', 'text', 'image/jpeg'])]);
+    ...Array(count).fill(['alt', 'image', 'text', 'image/jpeg'])]);
   paths.length = 0;
   await page.reload();
   await page.click('#library');
   await page.click('.cover');
   assert.deepEqual(await snapshot(page), first);
   assert.ok(await page.isDisabled('#save'));
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v2.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v3.bin'));
   await page.click('#library');
   page.once('dialog', d => d.dismiss());
   await page.click('.remove');
@@ -475,6 +485,47 @@ test('cancel and timeout both terminate a stalled worker', async t => {
   assert.ok(await page.textContent('#error'));
 });
 
+test('cancelling during encoding discards the late JPEG and a failed encoder allows retry', async t => {
+  const { page } = await open(t);
+  await prepare(page);
+  await page.evaluate(() => {
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    window.calls = 0;
+    HTMLCanvasElement.prototype.toBlob = function (done, ...args) {
+      if (++window.calls === 2) encode.call(this, image => { window.release = () => done(image); }, ...args);
+      else if (window.calls > 2) done(null);
+      else encode.call(this, done, ...args);
+    };
+  });
+  await page.click('#make');
+  await page.waitForFunction(() => window.release);
+  assert.equal(await page.getAttribute('progress', 'value'), '1');
+  await page.click('#cancel');
+  await page.evaluate(() => window.release());
+  assert.equal(await page.evaluate(() => window.calls), 2);
+  assert.ok(await page.isHidden('#reader'));
+  assert.equal(await page.textContent('#error'), '');
+  await page.click('#make');
+  await page.waitForSelector('#error:not(:empty)');
+  assert.ok(await page.isEnabled('#make'));
+  assert.deepEqual(await page.evaluate(() => indexedDB.databases()), []);
+});
+
+test('shelf rejects excess pages, image bytes and per-book totals without leaving a cover', async t => {
+  const { page } = await open(t);
+  const rejected = await page.evaluate(async () => {
+    const shelf = await import('./shelf.mjs');
+    const results = [];
+    for (const [count, size] of [[25, 1], [6, shelf.pageLimit + 1], [24, shelf.pageLimit]]) {
+      const image = new Blob([new Uint8Array(size)], { type: 'image/jpeg' });
+      const pages = Array(count).fill({ text: 'はな', image });
+      results.push(await shelf.store({ title: 'そら', pages }).then(() => false, () => true));
+    }
+    return [...results, (await shelf.list()).length];
+  });
+  assert.deepEqual(rejected, [true, true, true, 0]);
+});
+
 test('gallery is inert, deterministic and never consults a camera, model or player storage', async t => {
   const { page, paths } = await open(t, () => {
     window.__sandboxCapture = true;
@@ -511,8 +562,22 @@ test('concurrent saves respect the shelf limit and a deleted slot can be reused'
   assert.deepEqual(result, [12, 12, true, 12]);
 });
 
+async function narrateAll(page, lines) {
+  await page.clock.install();
+  await page.click('#narrate');
+  for (const text of lines) {
+    assert.equal(await page.textContent('article[aria-current=page] p'), text);
+    await page.evaluate(() => speech.finish());
+    await page.clock.fastForward(1000);
+  }
+  await page.clock.fastForward(30000);
+  assert.deepEqual(await speechState(page), [lines, false]);
+  assert.equal(await page.textContent('#speech-status'), 'おしまい');
+  assert.ok(await page.isDisabled('#next'));
+}
+
 test('a full shelf lets the reader free space and explicitly save the same illustrated book', async t => {
-  const { page, paths } = await open(t);
+  const { page, paths } = await open(t, speechFixture);
   const limit = await page.evaluate(async () => {
     const shelf = await import('./shelf.mjs');
     const image = await new Promise(resolve => document.querySelector('#preview').toBlob(resolve, 'image/jpeg', .3));
@@ -522,7 +587,8 @@ test('a full shelf lets the reader free space and explicitly save the same illus
   });
   async function readAll() {
     const pages = [await snapshot(page)];
-    for (let i = 1; i < 6; i++) {
+    while (await page.isEnabled('#next')) {
+      assert.ok(pages.length < 24);
       await page.click('#next');
       pages.push(await snapshot(page));
     }
@@ -540,8 +606,8 @@ test('a full shelf lets the reader free space and explicitly save the same illus
   await page.locator('.remove').first().click();
   await page.waitForFunction(n => document.querySelectorAll('.cover').length === n, limit - 1);
   await page.getByRole('button', { name: 'えほんに もどる' }).click();
-  assert.equal(await page.textContent('#position'), '6 / 6');
-  assert.deepEqual(await snapshot(page), original[5]);
+  assert.equal(await page.textContent('#position'), original.length + ' / ' + original.length);
+  assert.deepEqual(await snapshot(page), original.at(-1));
   const remaining = await page.evaluate(async () => {
     const shelf = await import('./shelf.mjs');
     return (await shelf.list()).map(item => item.title);
@@ -556,7 +622,10 @@ test('a full shelf lets the reader free space and explicitly save the same illus
   await page.click('#library');
   await page.getByRole('button', { name: title, exact: true }).click();
   assert.deepEqual(await readAll(), original);
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v2.bin'));
+  await page.click('#library');
+  await page.getByRole('button', { name: title, exact: true }).click();
+  await narrateAll(page, original.map(([line]) => line));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v3.bin'));
 });
 
 test('denied camera, bad file and canceled decode allow local recovery', async t => {
@@ -606,12 +675,13 @@ test('all scene cues render distinctly on a fixed stage and fit the saved JPEG l
   assert.equal(result, true);
 });
 
-test('legacy shelf records open and delete without using the new generator', async t => {
-  const { page, paths } = await open(t);
+test('legacy shelf records open, narrate unchanged and delete without the generator', async t => {
+  const { page, paths } = await open(t, speechFixture);
   await page.evaluate(async () => {
     const image = await new Promise(resolve => document.querySelector('#preview').toBlob(resolve, 'image/jpeg'));
     const title = 'そらと うさぎ';
-    const pages = Array(6).fill({ image, text: 'そらは　うさぎに　あいました。', alt: 'もりの そらと うさぎ' });
+    const pages = ['そらは　うさぎに　あいました。', 'おはよう。', 'どうぞ。', 'ありがとう。', 'またね。', 'おやすみ。']
+      .map(text => ({ image, text, alt: 'もりの そらと うさぎ' }));
     await new Promise((resolve, reject) => {
       const req = indexedDB.open('sandbox-picture-books', 1);
       req.onupgradeneeded = () => {
@@ -626,6 +696,7 @@ test('legacy shelf records open and delete without using the new generator', asy
   await page.click('.cover');
   assert.equal(await page.textContent('article p'), 'そらは　うさぎに　あいました。');
   assert.equal(await page.getAttribute('article img', 'alt'), 'もりの そらと うさぎ');
+  await narrateAll(page, ['そらは　うさぎに　あいました。', 'おはよう。', 'どうぞ。', 'ありがとう。', 'またね。', 'おやすみ。']);
   await page.click('#library');
   page.once('dialog', dialog => dialog.accept());
   await page.click('.remove');
@@ -772,5 +843,5 @@ test('a pre-illustration shelf book opens byte-for-byte without portrait or stor
     new Uint8Array(await window.images.get(image.src).arrayBuffer()));
   assert.ok(oldImage.equals(bytes));
   assert.equal(await page.textContent('article p'), 'もり');
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v2.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v3.bin'));
 });
