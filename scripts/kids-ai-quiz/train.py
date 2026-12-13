@@ -18,11 +18,11 @@ HIDDEN = 96
 
 
 class LanguageModel(nn.Module):
-    def __init__(self, size):
+    def __init__(self, size, embedding=EMBEDDING, hidden=HIDDEN):
         super().__init__()
-        self.embedding = nn.Embedding(size, EMBEDDING)
-        self.gru = nn.GRU(EMBEDDING, HIDDEN, batch_first=True)
-        self.output = nn.Linear(HIDDEN, size)
+        self.embedding = nn.Embedding(size, embedding)
+        self.gru = nn.GRU(embedding, hidden, batch_first=True)
+        self.output = nn.Linear(hidden, size)
 
     def forward(self, tokens):
         hidden, _ = self.gru(self.embedding(tokens))
@@ -55,7 +55,8 @@ def export(model, vocab, path):
         floats(model.gru.bias_ih_l0), floats(model.gru.bias_hh_l0),
         matrix(model.output.weight), floats(model.output.bias),
     ]
-    path.write_bytes(struct.pack("<4sIHH", b"QGR1", len(meta), EMBEDDING, HIDDEN) + meta + b"".join(weights))
+    header = struct.pack("<4sIHH", b"QGR1", len(meta), model.embedding.embedding_dim, model.gru.hidden_size)
+    path.write_bytes(header + meta + b"".join(weights))
 
 
 def main():

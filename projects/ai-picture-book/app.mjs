@@ -11,6 +11,8 @@ const spread = find('#spread');
 const covers = find('#covers');
 const wide = matchMedia('(min-width: 680px) and (orientation: landscape), (min-width: 1000px)');
 const report = message => { find('#error').textContent = message; };
+// Only vocabulary indices of successful openings, scoped to this document.
+const recent = [];
 let photo, current, pending, worker, timeout, revision = 0;
 
 function show(view, title = '') {
@@ -133,10 +135,12 @@ function generate() {
             alt: scene.place + 'の ' + hero + 'と ' + scene.friend });
           progress.value = pages.length;
         }
-        read({ book: { title: hero + 'と ' + data.friend, pages }, index: 0 });
+        recent.unshift(data.titleId);
+        recent.length = Math.min(recent.length, 6);
+        read({ book: { title: hero + 'と ' + data.title, pages }, index: 0 });
       } catch { fail(); }
     };
-    worker.postMessage('start');
+    worker.postMessage(recent);
   } catch { fail(); }
 }
 
@@ -237,6 +241,7 @@ function start() {
     if (Math.abs(dx) > Math.max(42, Math.abs(e.clientY - swipe.clientY))) turn(dx < 0 ? 1 : -1);
   };
   window.addEventListener('pagehide', () => {
+    recent.length = 0;
     photo = null;
     name.value = '';
     paint(find('#preview'), sample);

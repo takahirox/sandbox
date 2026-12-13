@@ -1,8 +1,8 @@
-import { loadModel, modelURL, modelByteLimit } from './model.mjs';
+import { generateBook, loadModel, modelURL, modelByteLimit } from './model.mjs';
 
-const expected = 'afcb1cbea419bf4add97d7e5414eb60cd7437f2aa256e4b2bc2304f8817df3c6';
+const expected = '7aa0ea5bef3d9201fa6a653ea104e84131b9188ee7ee3da26a7d33f8fac1bc19';
 
-self.onmessage = async () => {
+self.onmessage = async ({ data: recent }) => {
   try {
     const start = performance.now();
     const response = await fetch(modelURL, { credentials: 'omit', redirect: 'error' });
@@ -12,13 +12,11 @@ self.onmessage = async () => {
     if (Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('') !== expected) throw Error();
     const model = loadModel(bytes);
     const ready = performance.now();
-    for (let attempts = 1; attempts <= 5; attempts++) {
-      const book = model.generate();
-      if (book) {
-        postMessage({ ...book, attempts, numericBytes: model.numericBytes,
-          initMs: ready - start, inferenceMs: performance.now() - ready });
-        return;
-      }
+    const book = generateBook(model, recent);
+    if (book) {
+      postMessage({ ...book, numericBytes: model.numericBytes,
+        initMs: ready - start, inferenceMs: performance.now() - ready });
+      return;
     }
   } catch {
     // No fallback books or diagnostic uploads.

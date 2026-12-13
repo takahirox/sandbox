@@ -2,9 +2,10 @@
 import { writeFile } from 'node:fs/promises';
 import { chromium } from '../../workers/persistent-counter/node_modules/playwright/index.mjs';
 import { previewServer } from '../capture_screenshots.mjs';
-import { prepare } from './sample.mjs';
+import { prepare, stream } from './sample.mjs';
 
-const server = await previewServer('.');
+const samples = process.argv.includes('--samples');
+const server = await previewServer(process.argv[2] && !samples ? process.argv[2] : '.');
 const browser = await chromium.launch();
 try {
   console.log(browser.version());
@@ -58,12 +59,24 @@ try {
       return s;
     };
   });
-  await page.goto(server.origin + '/sandbox/projects/ai-picture-book/');
-  await prepare(page);
+  let seed;
+  if (samples) {
+    // Separate from timing runs. Reopen for each seed to clear title history.
+    await page.context().route('**/worker.mjs', async route => {
+      const response = await route.fetch();
+      const body = 'Math.random = (' + stream + ')(' + seed + ');\n' + await response.text();
+      await route.fulfill({ response, body });
+    });
+  }
   for (let i = 0; i < 4; i++) {
-    const stats = await page.evaluate(sel => window.measure(sel), i ? '#again' : '#make');
+    if (!i || samples) {
+      seed = [2, 17, 23, 43][i];
+      await page.goto(server.origin + '/sandbox/projects/ai-picture-book/');
+      await prepare(page);
+    }
+    const stats = await page.evaluate(sel => window.measure(sel), i && !samples ? '#again' : '#make');
     console.log(JSON.stringify(stats, (_, v) => typeof v === 'number' ? +v.toFixed(2) : v));
-    if (process.argv.includes('--samples')) {
+    if (samples) {
       const jpg = await page.evaluate(async () => {
         const sheet = document.createElement('canvas');
         sheet.width = 960;

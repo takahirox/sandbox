@@ -8,59 +8,84 @@ to zoom. Enter a name, create a book and turn pages with the buttons, arrows
 or a horizontal swipe. The repeat button reuses the current portrait and name.
 The book logo returns to setup.
 
-## What generates the book
+## What changed for [#81](https://github.com/takahirox/sandbox/issues/81)
 
-[Issue #78](https://github.com/takahirox/sandbox/issues/78) asks how far a
-small, fully local generator can go. [TinyStories](https://arxiv.org/abs/2305.07759)
-inspired the limited vocabulary and synthetic curriculum. The
-[gated recurrent architecture](https://arxiv.org/abs/1406.1078) already used in
-[Sandbox's quiz](kids-ai-quiz.md) keeps state small across six pages and runs
-with plain CPU matrix multiplies in a module worker. Both papers informed the
-design. All training sentences and artwork originate in this repository.
+In the [first version](https://github.com/takahirox/sandbox/blob/2fc6b43021b5c93e1c7ba84c6a90e7d35a75e340/docs/ai-picture-book.md)
+a child always met a friend, played out one of eight situations and said
+goodbye at sunset. Two of those situations even shared the same activities.
+The header committed the book to one prop. A 229-token vocabulary gave the
+96-unit GRU few other events to combine and the parser rejected every other
+ending. Increasing randomness alone would still leave those limits in place.
 
-The [teacher](../scripts/ai-picture-book/train_book.py) creates 16,000 examples
-(15,999 distinct rows) from eight situation families with branches, alternate
-actions, dialogue and outcomes. Examples include finding a friend's missing
-treasure, growing an unexpected crop, flying in bubbles and making music in
-the rain. It varies two locations, a companion, a prop and each scene's
-composition. The teacher runs only during training. It never takes personal
-data. The app ships no training rows.
+### Training material and model
 
-Each training sequence starts with location, destination, animal and object
-tokens. Each of six newline-delimited pages contains a number, location
-reference, pose, effect, framing and Japanese words. Spaces delimit training
-tokens and an underscore represents a visible space. Repeated entities use
-references such as `$H` for the hero and `$F` for the animal. This lets the
-model produce grammatical text before it knows any child's name.
+[TinyStories, section 2](https://arxiv.org/html/2305.07759v2#S2) describes
+diversifying synthetic English stories through vocabulary and narrative
+features such as dialogue and twists. For this Japanese reader, I used an
+original, offline [teacher](../scripts/ai-picture-book/teacher.py). Writing
+short Japanese phrases with explicit visual cues allows direct review of
+readability, gentle conflicts, physical actions and drawable outcomes.
+No external story text, translations, downloaded weights, real photos, names,
+paid services or online teacher calls went into training. The code, synthetic
+material, illustrations and weights are [MIT licensed](../projects/ai-picture-book/LICENSE.txt).
 
-A single 96-unit GRU with 48-wide embeddings and a 229-token vocabulary
-learns next-token prediction from scratch (75,253 parameters). The
-[decoder](../projects/ai-picture-book/model.mjs) samples every field with
-temperature 0.85, excluding tokens below 3% of peak probability. It checks
-the seven fields, page sequence, known scene values, bounded Japanese text
-and references, distinct pages and a sunset ending. Each field gets at most
-32 steps. A book gets five attempts and a 15-second overall deadline.
-The main thread inserts the name as literal text. A failed integrity check,
-timeout or exhausted sampler offers retry from setup. No sample story takes
-its place.
+The teacher pairs 32 openings with alternate complications and two possible
+responses each. The responses connect to 18 pools of consequences. For
+example, a nervous performer can switch to shadow play or start drumming.
+The drum can lead to conducting, a game with silence or keeping sound in a
+shell. Making an instrument out of hard bread can also lead into those
+musical outcomes. There are independent phrase, dialogue, setting, companion
+and composition choices. Situations range from sharing a last apple to
+delivering a letter underwater or showing spring to a snowman. I checked
+that alternatives can follow the preceding events, kept risky actions out
+and used ellipses for some page-turn reveals. The teacher and its links
+stay outside the published site.
 
-The [Canvas renderer](../projects/ai-picture-book/art.mjs) layers original
-shapes for the environment, character bodies, animal features, props and
-effects. Each generated framing changes scale or side. The crop travels with
-the yellow hood as the child runs, jumps or flies. The face remains a photo
-cutout with the same expression. The camera preview and capture are mirrored.
-Manual alignment works without face detection, identity matching or attribute
-inference. Backgrounds may show through a loose crop. Hands can miss props,
-effects may overlap characters and similar poses can make consecutive pages
-look alike. The model has a finite vocabulary, six environments, six animals
-and six props. It can repeat familiar story beats, especially greetings and
-endings. It cannot invent arbitrary new drawable objects.
+The [training script](../scripts/ai-picture-book/train_book.py) produced
+25,600 rows, 25,527 distinct **including stage directions**. Each row is one
+six-page sequence. Short Japanese phrases preserve particles, punctuation
+and word boundaries while keeping the longest training sequence to 69 tokens.
+The 1,202-token vocabulary also covers titles, references and scene commands.
+A single 160-unit GRU with 64-wide embeddings learns the next token over
+the whole book, starting from random weights. This gives 378,930 parameters
+versus 75,253 in v1. It keeps the existing CPU runtime and [row-wise int8
+export](../scripts/kids-ai-quiz/train.py) with float32 scales and biases.
+An earlier 1,063-token trial had just one complication per opening and
+60 distinct texts on the same draws. I chose the expanded teacher for the
+extra motivations, better page breaks and broader sampled actions.
+
+### Browser path
+
+1. The [worker](../projects/ai-picture-book/worker.mjs) fetches and verifies
+   the versioned binary and expands the weights once per job.
+2. The [decoder](../projects/ai-picture-book/model.mjs) starts with zero
+   recurrent state. It samples a title, initial place and companion, then
+   six lines of phrases and stage directions. Each page predicts its text,
+   punctuation, pose paired with an effect or object, location change or
+   continuation, and framing. State carries across page breaks. Sampling
+   uses temperature 0.85 and drops weights below 3% of the peak. The only
+   history adjustment excludes the last six successful title token IDs
+   from the first draw. The tab forgets these numbers on page exit.
+3. The decoder checks up to 20 steps per field, seven complete fields,
+   supported scene values, 7–52 characters per line before name insertion,
+   hiragana-centered text, paired quotes, a named opening, distinct pages
+   and a finished last sentence. It binds the same companion throughout.
+   A job gets five attempts and a 15-second overall timeout. An error offers
+   retry from setup. There is no story lookup or emergency sample.
+4. The [reader](../projects/ai-picture-book/app.mjs) binds the child's name
+   as literal text in the title and at each hero reference. It paints and
+   encodes one page at a time, yields between JPEGs and checks for cancellation
+   before continuing. The [Canvas renderer](../projects/ai-picture-book/art.mjs)
+   supports 13 settings, six companions, 16 individually sampled props and
+   18 other cues. A few words add secondary details such as a whale or
+   an audience. All art uses local drawing primitives. The portrait remains
+   a manually aligned cutout in the same hood.
 
 ## Local data and limits
 
-- Only same-project static assets are requested. The worker receives a start
-  signal. It fetches the versioned model, checks its SHA-256, and terminates
-  after inference or cancellation. There are no user uploads, remote voices,
+- Only same-project static assets are requested. The worker receives only
+  up to six recent title token numbers. It fetches the versioned model,
+  checks its SHA-256 and terminates after inference or cancellation. There are no user uploads, remote voices,
   accounts, analytics, or cloud recovery. The gallery uses two fixed, inert
   synthetic pages without starting a worker or opening storage.
 - Camera tracks stop on capture, cancel, exit or hiding the live preview,
@@ -79,122 +104,208 @@ endings. It cannot invent arbitrary new drawable objects.
   sharing this browser profile and scripts on the same origin can potentially
   read saved names and faces. Leaving an unsaved book discards it.
 
-## Reproduce
+## Reproduction
 
-Run from the repository root with the Playwright setup in the README. Only
-the first two commands are needed to retrain. The committed weights are
-ready for static deployment. The training run used Python 3.13.13 on arm64,
-four CPU threads, seed 78 for Python and PyTorch, AdamW at 0.004, batch 48,
-gradient clipping at 1 and 2,500 steps. The shared
-[trainer and exporter](../scripts/kids-ai-quiz/train.py) quantize each matrix
-row to signed int8 with a float scale. Biases stay float32. The project code,
-original synthetic data generator, generated data, art and weights are
-[MIT licensed](../projects/ai-picture-book/LICENSE.txt).
+Use the [local development setup](../README.md#build-and-preview-locally).
+The binary is ready to use. Only retraining needs Python packages. I used
+Python 3.13.13 on macOS arm64, seed 81 for Python and PyTorch, four CPU
+threads, AdamW at 0.004, batch 48, gradient norm clipping at 1 and 3,000
+updates. Two training runs here produced the same SHA-256. Different CPU
+or library versions may vary. Update the versioned asset and worker digest
+together when publishing new weights.
 
 ```sh
 uv run --no-project --with torch==2.8.0 --with numpy==2.3.2 python scripts/ai-picture-book/train_book.py
-shasum -a 256 projects/ai-picture-book/story-v1.bin
+shasum -a 256 projects/ai-picture-book/story-v2.bin
+# 7aa0ea5bef3d9201fa6a653ea104e84131b9188ee7ee3da26a7d33f8fac1bc19
 node --test tests/ai-picture-book.test.mjs
+
+# Extract just the old static project outside the published tree.
+baseline=$(mktemp -d)
+git archive 2fc6b43021b5c93e1c7ba84c6a90e7d35a75e340 projects/ai-picture-book | tar -x -C "$baseline"
+node scripts/ai-picture-book/compare.mjs "$baseline" .
+node scripts/ai-picture-book/evaluate.mjs "$baseline"
 node scripts/ai-picture-book/evaluate.mjs
+# Optional, overwrites the four contact sheets below.
+node scripts/ai-picture-book/evaluate.mjs --samples
 ```
 
-Published artifact SHA-256 is
-`afcb1cbea419bf4add97d7e5414eb60cd7437f2aa256e4b2bc2304f8817df3c6`.
-Numerical results may differ across CPU and library versions. When publishing
-new weights, version the filename and update the worker digest in tandem.
-The test uses seed 78 and the actual binary. Across 64 proposals all passed
-the parser, with 64 unique text sequences and 12 different effect sequences.
-Browser tests also corrupt the weights and stall the worker to exercise
-failure, timeout and cancellation.
+## How different were the stories?
 
-## Four browser runs
+The [comparison](../scripts/ai-picture-book/compare.mjs) runs each revision's
+actual JavaScript sampler, parser and binary with independent Mulberry32
+streams seeded 1–64 and the same synthetic reader そら. No recent history,
+reranking or cherry-picking. Both accepted 64 of 64 first proposals. The
+[tests](../tests/ai-picture-book.test.mjs) separately exercise repeat
+generation, rejection, retries, cancellation, renderer coverage, camera
+cleanup, storage compatibility, network boundaries and gallery isolation.
 
-Measured on an Apple M4 Max with 64 GiB RAM, macOS arm64, Playwright headless
-Chromium 153.0.8010.12, 412 × 820 CSS pixels, loopback HTTP, no throttling.
-This is a desktop measurement. Real Pixel 7a performance remains unknown.
-The [benchmark](../scripts/ai-picture-book/evaluate.mjs) submits the same
-[synthetic face](../scripts/ai-picture-book/sample.mjs) and name そら each time.
-Pass `--samples` to replace the four contact sheets with new stochastic
-outputs. The viewport has one visible page. The first run starts in a fresh
-context. Subsequent runs reuse the tab and create a fresh worker each time.
-The server provides no explicit long-lived cache policy, so repeats include
-any local refetch cost. No external network latency was simulated.
+| Observed across 64 draws | v1 | v2 |
+| --- | ---: | ---: |
+| Different six-page texts | 64 | 62 |
+| Starting situations | 8 | 29 |
+| Largest group sharing a start | 11 | 5 |
+| Situation and response combinations | 13 | 35 |
+| Effect sequences on pages 2–5 | 14 | 31 |
+| Settings used / companion species | 6 / 6 | 13 / 6 |
+| Final lines after masking companion | 4 | 29 |
+| Last-page effects / locations | 1 / 6 | 9 / 13 |
+| Sunsets on the last page | 64 | 5 |
 
-Uncompressed model size is 84,349 bytes. The six JavaScript modules total
-33,857 bytes including the 7,764-byte worker and decoder. HTML and CSS add
-10,897 bytes. The worker expands weights, state and scratch arrays to 304,616
-bytes. A single RGBA drawing surface is about 2.64 MiB. Six encoded pages
-totaled 956,437–1,011,345 bytes per book. These are allocation estimates.
-They exclude browser, compositor, photo decoding, JS objects and garbage
-collection overhead. Process peak memory was not measured.
+These are proxies. I grouped v1 by the page-two conflict and page-four
+event, where its branches separate. In v2 each title identifies an opening.
+I grouped responses by page-three action after removing the animal and two
+optional exclamations. This counts two different ways of helping the same
+friend separately. It can miss differences later in the book and count
+related ideas twice. The effect measure collapses all individual props to
+one category and ignores framing. Neither metric can judge storytelling.
 
-All times below are milliseconds. Init covers fetch, hash and loading in the
-worker. Model covers all sampled fields and verification. Worker reply also
-includes worker startup and messaging from the click. Complete is click to
-the final JPEG. First read is click through image decode and two animation
-frames, an upper estimate for first visible text and picture. The reader
-opens once all six pages are ready.
+Reading the outputs helps interpret the counts. In v1 seeds 2 and 3 both
+find and return a bear's missing object, with different destinations and
+words. Eleven books used that search and eleven entered a friend's dream.
+In v2 the child can be a conductor, inventor, performer, mail carrier or
+someone learning to share. The companion can prompt the problem, assist,
+become an audience or propose a game. In seed 2 the child helps a fox
+through a forgotten line by switching to rhythm. In seed 38 the child
+responds to the same problem with silent shadow theatre and a guessing game.
+In seeds 5 and 8 different reasons for boarding a train still lead to
+the same seashell echo at the beach.
 
-| Run | Init | Model | Worker reply | Complete | First read | Frames | Largest frame gap |
+Both versions favor short, spaced hiragana and playful sound effects.
+In this sample v1 lines spanned 14–35 characters and v2 15–38 with そら.
+I found gentle conflicts and no hostile language in the reviewed examples.
+Some words such as しきしゃ may need an adult's help. The name そら can
+also mean sky. This is a technical read-through with synthetic input.
+There was no child testing, independent language rating or held-out
+generalization test.
+
+### Complete examples
+
+Each numbered line is one page. The v2 sheets show the actual browser
+render in reading order, across each row. Sample capture fixes only the
+worker's random stream and starts each book in a fresh document.
+
+**v1 seed 2 · そらと くま**
+
+1. よくはれたひ、　そらは　もりで　くまに　あいました。
+2. 「ほしが　ないよ」　くまが　きょろきょろ。
+3. ふたりは　おかまで　かけていきました。
+4. 「あっ、ほしだ」　そらが　みつけました。
+5. 「はい、どうぞ」　くまは　にっこり。
+6. そらと　くまは　なかよく　おうちへ　かえりました。
+
+**v2 seed 2 · そらと はじめてのぶたい**
+
+1. きょうは　そらと　きつねの　はっぴょうかい。
+2. あれっ。　きつねが　せりふを　わすれて　しまいました。
+3. そらは　たいこで　とん、ととん。
+4. きつねも　あしで　とん、ととん。　りずむが　そろいました。
+5. おとに　つられて　おきゃくが　ぞろぞろ。
+6. 「つぎは　みんなの　ばん」　そらは　しきしゃです。
+
+![A drum rescues the performance and an audience gathers](picture-book-1.jpg)
+
+**v2 seed 17 · そらと ねぼすけれっしゃ**
+
+1. しゃしょうの　そらが　「しゅっぱつ　しんこう」。
+2. 「まだ　ほしを　みていたい」　れっしゃは　ゆめから　さめません。
+3. そらは　たぬきと　すずを　ならしました。
+4. ぽおっ。　めを　さました　れっしゃが　はしりだしました。
+5. がたん　ごとん。　ゆきやまに　つきました。
+6. そらは　ゆきだるまを　しょくどうしゃに　ごしょうたい。
+
+![Station, bell, mountain journey and a snowman](picture-book-2.jpg)
+
+**v2 seed 23 · そらと うみのゆうびん**
+
+1. そらは　うみの　ゆうびんやさん。
+2. たぬきから　くじらに　たんじょうびの　しょうたいじょう。　なみは　たかいぞ。
+3. そらは　あわに　てがみを　いれて　ぷうっ。
+4. うみの　そこまで　ひとっとび。　くじらに　わたせました。
+5. おや。　もう　おへんじが　きています。
+6. すずが　ひとつ。　ふると　「ありがとう」。
+
+![The invitation travels by bubble to a whale and a bell comes back](picture-book-3.jpg)
+
+**v2 seed 43 · そらと ゆきだるまのねがい**
+
+1. そらと　くまが　ゆきだるまを　つくると…
+2. 「はるには　とけちゃうのかな」　ゆきだるまは　はるを　しりません。
+3. そらは　はるの　えほんを　ひらきました。
+4. ぺーじが　はるに　つながる　とびらに　なりました。
+5. とびらから　はるの　かぜが　そよそよ。
+6. 「いい　におい」　ゆきだるまは　そっと　めを　とじました。
+
+![A book becomes a doorway and a snowman smells spring](picture-book-4.jpg)
+
+### Where it falls short
+
+**v2 seeds 10 and 11 · そらと しずかなきょうそう** repeated the same text.
+
+1. そらと　たぬきの　かけっこが　はじまりました。
+2. すやすや。　こりすの　おやこが　みちで　ねむっています。
+3. そらは　そろりと　とおまわり。
+4. 「しずかに　はしれた　ほうが　かちだよ」　そらの　あいずで　ようい。
+5. そらは　わざと　ゆっくり　あるきました。
+6. 「びりも　いいな」　みちばたの　はなを　みつけたのは　そらだけ。
+
+The race changes from quietest to slowest rather abruptly. The drawing
+shows one sleeping squirrel for a family. Seeds 15 and 63 also duplicated
+an entire story about a book leading into a bakery. The tab's title memory
+prevents immediate repeats of those openings while active. Related stories
+can share endings even within that window. The model readily reproduces
+learned passages and has a finite vocabulary. It can still splice phrases
+badly or lose the thread. The parser checks form and references and cannot
+guarantee semantic coherence, safety or novelty.
+
+The invitation, whale and bell follow seed 23 well. In seed 17 the train
+looks much the same asleep and awake and the last picture shows the invited
+snowman without the dining car. The snowman's closed eyes in seed 43 convey
+the ending, though the flower alone stands in for a spring breeze. Hands
+can miss props, bubbles can overlap faces and the two central figures often
+stay in similar positions.
+
+## Browser cost
+
+The [benchmark](../scripts/ai-picture-book/evaluate.mjs) uses the same
+[synthetic portrait](../scripts/ai-picture-book/sample.mjs) and name on
+loopback HTTP in unthrottled headless Chromium 153.0.8010.12, macOS arm64,
+Apple M4 Max, 412 × 820 CSS pixels. These are **desktop** observations.
+Physical Pixel 7a performance and real network transfer time are unknown.
+Each revision starts in a fresh browser, then uses the repeat button three
+times. These timing draws use normal randomness and a new worker per book.
+All eight succeeded on the first attempt.
+
+| Static bytes or estimated allocation | v1 | v2 |
+| --- | ---: | ---: |
+| Binary, uncompressed | 84,349 | 418,453 |
+| Six JS modules, uncompressed | 33,857 | 45,083 |
+| Retained numeric arrays in worker | 304,616 | 1,525,008 |
+| Six JPEGs per book | 972,172–998,567 | 918,878–1,006,776 |
+
+The model costs roughly 334 KB more to transfer and 1.22 MB more in expanded
+weights and scratch space. One 960 × 720 RGBA surface is about 2.64 MiB.
+These figures exclude browser overhead, the fetched buffer, JS objects,
+image decoding and garbage collection. Process peak memory was not measured.
+
+All times are milliseconds. Init includes fetch, digest and expansion.
+Inference includes generation and parsing. Reply includes worker startup
+and messaging from the click. Complete runs through encoding page six.
+First read includes first-image decode and two animation frames after
+opening the reader, an upper estimate. The last two columns measure
+animation frames and the longest gap while waiting.
+
+| Run | Init | Inference | Reply | Complete | First read | Frames | Max gap |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1, cold | 2.6 | 8.5 | 16.6 | 111.2 | 158.7 | 10 | 19.6 |
-| 2 | 1.5 | 8.1 | 13.2 | 103.3 | 148.9 | 9 | 18.9 |
-| 3 | 1.4 | 7.8 | 12.8 | 103.4 | 149.9 | 9 | 19.2 |
-| 4 | 1.5 | 6.8 | 11.9 | 103.1 | 150.0 | 9 | 17.3 |
+| v1 cold | 2.4 | 8.1 | 14.7 | 110.5 | 158.6 | 10 | 18.7 |
+| v1 repeat | 1.6 | 7.7 | 12.8 | 103.7 | 151.8 | 9 | 19.3 |
+| v1 repeat | 1.3 | 7.7 | 12.5 | 103.1 | 150.8 | 9 | 19.1 |
+| v1 repeat | 1.4 | 8.8 | 13.6 | 102.7 | 151.3 | 9 | 18.6 |
+| v2 cold | 3.2 | 16.1 | 23.6 | 127.0 | 174.1 | 11 | 18.2 |
+| v2 repeat | 2.8 | 14.8 | 21.8 | 121.3 | 168.5 | 10 | 18.3 |
+| v2 repeat | 2.6 | 15.3 | 21.6 | 120.3 | 165.9 | 10 | 18.0 |
+| v2 repeat | 2.8 | 15.5 | 21.8 | 118.1 | 166.4 | 10 | 18.2 |
 
-The header took 0.8–1.0 ms. The model predicts text and scene jointly.
-Rendering includes drawing and asynchronous JPEG encoding, measured
-between successive callbacks beginning at the worker reply.
-
-| Run | Text + scene, pages 1 through 6 (ms) | Render + encode, pages 1 through 6 (ms) |
-| --- | --- | --- |
-| 1 | 1.6, 0.9, 1.1, 1.3, 0.9, 1.2 | 12.1, 15.7, 17.7, 15.8, 17.7, 15.6 |
-| 2 | 1.6, 1.3, 1.1, 1.2, 1.0, 1.0 | 9.5, 13.8, 15.8, 17.4, 16.2, 17.4 |
-| 3 | 1.5, 1.1, 0.9, 0.9, 1.0, 1.2 | 10.1, 13.8, 16.6, 16.8, 16.5, 16.8 |
-| 4 | 1.3, 0.9, 0.8, 0.9, 0.8, 1.0 | 8.1, 16.5, 16.9, 16.6, 16.7, 16.4 |
-
-All four books succeeded on the first attempt. Frames continued throughout
-generation. Serial drawing and encoding dominated elapsed time, while
-keeping only one active drawing surface and yielding between pages.
-On a slower phone the first useful comparison would be the time spent
-drawing versus encoding. Progressive display could shorten the wait for
-page one at the cost of handling partial books.
-
-## Sample review
-
-The contact sheets follow reading order, left to right across each row.
-
-**1 · The bear's apple.** The bear loses an apple at the beach. The child
-runs to a flower field, finds it and hands it back. The clear search and
-return work well with the short sentences. Page four reads
-「あっ、りんごだ」　そらが　みつけました。 The apple floats in plain sight.
-
-![Beach, search, apple and return](picture-book-1.jpg)
-
-**2 · Flying with a fox.** The fox wants to fly. The child sings a magic song,
-bubbles lift them to a flower field and they smile together. The fourth page
-reads ぷかぷか。　しゃぼんだまと　いっしょに　うかびました。
-The notes and tilted poses follow the action. Using そら for both the child's
-name and the sky can be ambiguous.
-
-![Fox, song, bubbles and flight](picture-book-2.jpg)
-
-**3 · The tanuki's wish.** The tanuki sighs, the child jumps, and the two
-fly in bubbles to a snowy mountain. 「とべたよ」　もう　ゆきやまです。
-The transition is more abrupt here. The wish is implied and the flight
-resembles book two despite the different cause and destination.
-
-![Tanuki over flowers and a snowy mountain](picture-book-3.jpg)
-
-**4 · A missing hat.** 「ぼうしが　ないよ」　くまが　きょろきょろ。
-The lost-object arc and locations repeat book one with a different prop,
-framing and dialogue. The wave at sunset fits the farewell.
-
-![Bear finding a hat](picture-book-4.jpg)
-
-The blue cap, face crop, scarf and coat remain consistent throughout. These
-examples use brief hiragana sentences, familiar sounds and gentle problems
-with friendly resolutions. They cover two broad plots in four draws. The
-sample illustrates both meaningful variation and repetition. This was a
-technical review with synthetic input. Child playtesting and owner feedback
-on Pixel 7a remain future work after deployment.
+Inference roughly doubled here. Drawing and encoding still dominated
+whole-book latency and frames continued throughout. Four runs per version
+give a rough cost comparison, with no guarantee for slower devices.
