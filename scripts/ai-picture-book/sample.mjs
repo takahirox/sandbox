@@ -19,3 +19,13 @@ export async function prepare(page, name = 'そら', index = 0) {
   await page.click('#use');
   await page.fill('#name', name);
 }
+
+export function stream(seed) {
+  // Mulberry32. Mix consecutive seeds before the first (opening) draw.
+  return () => {
+    let t = seed += 0x6D2B79F5;
+    t = Math.imul(t ^ t >>> 15, t | 1);
+    t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+    return ((t ^ t >>> 14) >>> 0) / 2 ** 32;
+  };
+}

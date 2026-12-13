@@ -52,6 +52,11 @@ likeness or evaluation on real children.
 
 ## Generated pages
 
+These images and timings document the portrait change at `e62c1f8` with
+the original v1 story model. See the [v2 examples](ai-picture-book.md#complete-examples)
+and [browser measurements](ai-picture-book.md#browser-cost) for the new
+generator with the same illustrated portraits.
+
 The [four fictional inputs](../scripts/ai-picture-book/portraits.jpg) are a
 single synthetic sheet in reading order. Each pair below uses the same
 name, trained story model and seeded random stream. The left image is page
@@ -112,8 +117,9 @@ Four runs cannot resolve small differences in generation speed.
 
 ## Reproduce
 
-Use the [repository Playwright setup](../README.md#build-and-preview-locally).
-Run from the repository root. The site build recreates `_site`, so extract
+Use a checkout of `e62c1f8` for the v1 app and its evaluation script.
+Follow the [repository Playwright setup](../README.md#build-and-preview-locally)
+in that checkout and run from its root. The site build recreates `_site`, so extract
 the baseline after any build. Omit `--samples` to log measurements without
 rewriting the images. Only the test harness fixes the worker random stream.
 
