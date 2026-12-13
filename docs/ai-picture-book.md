@@ -2,10 +2,12 @@
 
 [Open the picture book](../projects/ai-picture-book/index.html) on HTTPS or
 localhost. Use the [Sandbox preview](../README.md#build-and-preview-locally)
-for local development. The camera and image chooser both lead to a circular
-crop guide. Drag or use arrow keys to center the face and adjust the slider
-to zoom. Enter a name, create a book and turn pages with the buttons, arrows
-or a horizontal swipe. The repeat button reuses the current portrait and name.
+for local development. The camera and image chooser both lead to an oval
+guide. Center one front-facing head including the hair, line up both eyes
+with the dotted line, and use the slider to zoom. Drag or use arrow keys
+to move the picture. Check the illustrated preview after confirming. Enter a
+name, create a book and turn pages with the buttons, arrows or a horizontal
+swipe. The repeat button reuses the current portrait and name.
 The book logo returns to setup.
 
 ## What changed for [#81](https://github.com/takahirox/sandbox/issues/81)
@@ -78,8 +80,10 @@ extra motivations, better page breaks and broader sampled actions.
    before continuing. The [Canvas renderer](../projects/ai-picture-book/art.mjs)
    supports 13 settings, six companions, 16 individually sampled props and
    18 other cues. A few words add secondary details such as a whale or
-   an audience. All art uses local drawing primitives. The portrait remains
-   a manually aligned cutout in the same hood.
+   an audience. All art uses local drawing primitives. The [illustrated portrait](picture-book-portraits.md)
+   uses colors and proportions extracted once from the aligned crop. The same
+   child wears a yellow hood throughout, with expressions that follow the
+   generated pose and effect.
 
 ## Local data and limits
 
@@ -92,9 +96,10 @@ extra motivations, better page breaks and broader sampled actions.
   including late grants. File input accepts JPEG, PNG and WebP up to 20 MiB,
   with a 50-megapixel check **after** decode. Very large inputs can still
   strain the browser decoder. The app clears the file input and closes the
-  bitmap when editing ends. A 256 × 256 crop and name stay in memory for
-  repeat books and are cleared on page exit. Original files, EXIF and
-  separate biometric records are never saved.
+  bitmap and clears the editing canvas when editing ends. Only the drawing
+  parameters and name stay in memory for repeat books, cleared on page exit.
+  The worker never receives either. Original files, EXIF, pixel samples and
+  drawing parameters are never saved in a book.
 - Only **ほんだなに いれる** writes a book. An IndexedDB transaction stores
   its title, six texts, image descriptions and six flattened 960 × 720 JPEGs,
   plus a cover entry using the first image. The shelf holds 12 books with
@@ -102,7 +107,8 @@ extra motivations, better page breaks and broader sampled actions.
   requires confirmation. Reopening reads the saved bytes without invoking
   generation. Browser storage can be blocked, cleared or evicted. Anyone
   sharing this browser profile and scripts on the same origin can potentially
-  read saved names and faces. Leaving an unsaved book discards it.
+  read saved names and images. Older books still include photographic faces.
+  They reopen unchanged. Returning to setup discards an unsaved book.
 
 ## Reproduction
 
@@ -122,7 +128,7 @@ node --test tests/ai-picture-book.test.mjs
 
 # Extract just the old static project outside the published tree.
 baseline=$(mktemp -d)
-git archive 2fc6b43021b5c93e1c7ba84c6a90e7d35a75e340 projects/ai-picture-book | tar -x -C "$baseline"
+git archive e62c1f8070440173ab035c5cb3a432f656bf0699 projects/ai-picture-book | tar -x -C "$baseline"
 node scripts/ai-picture-book/compare.mjs "$baseline" .
 node scripts/ai-picture-book/evaluate.mjs "$baseline"
 node scripts/ai-picture-book/evaluate.mjs
@@ -132,7 +138,9 @@ node scripts/ai-picture-book/evaluate.mjs --samples
 
 ## How different were the stories?
 
-The [comparison](../scripts/ai-picture-book/compare.mjs) runs each revision's
+The v1 baseline is `e62c1f8` (after #82). Both versions use the same
+illustrated portrait system. The v1 story model and sampler are unchanged
+from `2fc6b43`. The [comparison](../scripts/ai-picture-book/compare.mjs) runs each revision's
 actual JavaScript sampler, parser and binary with independent Mulberry32
 streams seeded 1–64 and the same synthetic reader そら. No recent history,
 reranking or cherry-picking. Both accepted 64 of 64 first proposals. The
@@ -182,7 +190,11 @@ generalization test.
 ### Complete examples
 
 Each numbered line is one page. The v2 sheets show the actual browser
-render in reading order, across each row. Sample capture fixes only the
+render in reading order, across each row. All four use the top-left
+[fictional portrait](../scripts/ai-picture-book/portraits.jpg) and the name
+そら. The child keeps the same dark bob and bangs across all 24 pages.
+In seed 2 the mouth opens for the performance, turns down at the forgotten
+line and smiles as the drum appears. Sample capture fixes only the
 worker's random stream and starts each book in a fresh document.
 
 **v1 seed 2 · そらと くま**
@@ -262,8 +274,8 @@ The invitation, whale and bell follow seed 23 well. In seed 17 the train
 looks much the same asleep and awake and the last picture shows the invited
 snowman without the dining car. The snowman's closed eyes in seed 43 convey
 the ending, though the flower alone stands in for a spring breeze. Hands
-can miss props, bubbles can overlap faces and the two central figures often
-stay in similar positions.
+can miss props, bubbles can overlap the companion's face and the two central
+figures often stay in similar positions.
 
 ## Browser cost
 
@@ -279,16 +291,22 @@ All eight succeeded on the first attempt.
 | Static bytes or estimated allocation | v1 | v2 |
 | --- | ---: | ---: |
 | Binary, uncompressed | 84,349 | 418,453 |
-| Six JS modules, uncompressed | 33,857 | 45,083 |
+| Seven JS modules, uncompressed | 44,925 | 55,773 |
 | Retained numeric arrays in worker | 304,616 | 1,525,008 |
-| Six JPEGs per book | 972,172–998,567 | 918,878–1,006,776 |
+| Six JPEGs per book | 947,963–996,058 | 929,500–996,672 |
 
 The model costs roughly 334 KB more to transfer and 1.22 MB more in expanded
 weights and scratch space. One 960 × 720 RGBA surface is about 2.64 MiB.
-These figures exclude browser overhead, the fetched buffer, JS objects,
-image decoding and garbage collection. Process peak memory was not measured.
+With Chromium's `--enable-precise-memory-info`, the main page's reported
+JS heap grew by 1.56 MiB for v1 and 1.47 MiB for v2 from just before portrait
+confirmation through the first book. Repeat draws added 0.21–0.34 MiB and
+0.15–0.36 MiB respectively per draw. These snapshots include instrumentation
+and temporary allocations subject to garbage collection. They exclude the
+worker and native image surfaces. Process peak memory was not measured.
 
-All times are milliseconds. Init includes fetch, digest and expansion.
+All times are milliseconds. After file decode, confirming the portrait and
+drawing the preview took 2.2 ms for v1 and 2.3 ms for v2. The table starts
+separately at book creation. Init includes fetch, digest and expansion.
 Inference includes generation and parsing. Reply includes worker startup
 and messaging from the click. Complete runs through encoding page six.
 First read includes first-image decode and two animation frames after
@@ -297,14 +315,14 @@ animation frames and the longest gap while waiting.
 
 | Run | Init | Inference | Reply | Complete | First read | Frames | Max gap |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| v1 cold | 2.4 | 8.1 | 14.7 | 110.5 | 158.6 | 10 | 18.7 |
-| v1 repeat | 1.6 | 7.7 | 12.8 | 103.7 | 151.8 | 9 | 19.3 |
-| v1 repeat | 1.3 | 7.7 | 12.5 | 103.1 | 150.8 | 9 | 19.1 |
-| v1 repeat | 1.4 | 8.8 | 13.6 | 102.7 | 151.3 | 9 | 18.6 |
-| v2 cold | 3.2 | 16.1 | 23.6 | 127.0 | 174.1 | 11 | 18.2 |
-| v2 repeat | 2.8 | 14.8 | 21.8 | 121.3 | 168.5 | 10 | 18.3 |
-| v2 repeat | 2.6 | 15.3 | 21.6 | 120.3 | 165.9 | 10 | 18.0 |
-| v2 repeat | 2.8 | 15.5 | 21.8 | 118.1 | 166.4 | 10 | 18.2 |
+| v1 cold | 1.9 | 7.9 | 13.9 | 105.1 | 151.8 | 9 | 18.9 |
+| v1 repeat | 1.4 | 8.0 | 13.0 | 104.0 | 150.2 | 9 | 18.2 |
+| v1 repeat | 1.4 | 8.3 | 13.2 | 103.1 | 149.9 | 9 | 18.2 |
+| v1 repeat | 1.3 | 8.0 | 12.8 | 103.4 | 150.3 | 9 | 19.1 |
+| v2 cold | 3.1 | 15.3 | 22.4 | 120.2 | 166.7 | 10 | 17.3 |
+| v2 repeat | 2.6 | 14.8 | 21.1 | 119.9 | 166.7 | 10 | 17.4 |
+| v2 repeat | 2.6 | 14.7 | 20.9 | 120.1 | 166.7 | 10 | 17.5 |
+| v2 repeat | 2.7 | 15.0 | 21.2 | 120.1 | 166.7 | 10 | 17.4 |
 
 Inference roughly doubled here. Drawing and encoding still dominated
 whole-book latency and frames continued throughout. Four runs per version

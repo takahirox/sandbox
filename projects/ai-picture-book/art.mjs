@@ -21,7 +21,20 @@ function paper() {
   return grain;
 }
 
-export function paint(canvas, scene, photo, page = 0) {
+const example = {
+  skin: '#ffc691', hair: '#59342b', length: 'short', style: 'tuft', part: 1,
+  width: 83, jaw: 60, spacing: 35, eye: 11, smile: 16, mouth: 35,
+};
+
+export function expression({ pose, effect }) {
+  if (effect === 'sleep') return 'sleep';
+  if (pose === 'look') return ['clear', 'rain'].includes(effect) ? 'concern' : 'surprise';
+  if (pose === 'jump' || pose === 'fly') return 'joy';
+  if (effect === 'notes') return 'sing';
+  return 'smile';
+}
+
+export function paint(canvas, scene, character, page = 0) {
   const { place, friend, prop, pose, effect, side } = scene;
   const line = scene.line || '';
   const c = canvas.getContext('2d');
@@ -313,7 +326,7 @@ export function paint(canvas, scene, photo, page = 0) {
     if (!deep && !snow && (place === 'はなばたけ' || i % 8 === 0)) flower(x, y, .18 + rand() * .4, i % 2 ? cream : '#fa8d63');
   }
 
-  // Mirror the stage, keeping the child's actual face unmirrored.
+  // Stage positions follow the generated framing.
   const flip = side === 'right', close = side === 'close';
   const heroX = flip ? 666 : close ? 243 : 307;
   const palX = flip ? 249 : close ? 736 : 684;
@@ -406,14 +419,99 @@ export function paint(canvas, scene, photo, page = 0) {
       path('M-10 12 Q0 26 10 12', ink, 4);
     });
   }
-  at(heroX, feet, close ? 1.23 : 1, (pose === 'fly' ? .23 : pose === 'run' ? .22 : pose === 'look' ? -.12 : 0) * (flip ? -1 : 1), () => {
+  function portrait(features, mood) {
+    const { skin, hair, length, style, part, width: w, jaw, spacing, mouth } = features;
+    const shadow = '#74263238', shine = '#ffdda54d';
+    const laughing = mood === 'joy', sleepy = mood === 'sleep';
+    const worried = mood === 'concern', surprised = mood === 'surprise';
+
+    // Hair behind the cheeks and ears. Keep the part on the same side of the
+    // head even when the stage changes sides.
+    oval(0, -16, 99, 91, hair);
+    if (length !== 'short') {
+      for (const d of [-1, 1]) {
+        at(d * 70, 0, 1, d * -.09, () => {
+          oval(0, 18, 34, length === 'long' ? 92 : 59, hair);
+          if (length === 'long') path('M-17 38 Q-19 84 16 104 Q-5 107 -24 91Z', shine);
+        });
+      }
+    }
+    for (const d of [-1, 1]) {
+      oval(d * w, 19, 16, 19, skin);
+      oval(d * (w + 3), 20, 8, 10, shadow);
+    }
+    path(`M0 -78 C${w} -78 ${w} -25 ${w} 17
+      C${w} 61 ${jaw} 86 0 86 C${-jaw} 86 ${-w} 61 ${-w} 17
+      C${-w} -25 ${-w} -78 0 -78`, skin);
+
+    c.save();
+    c.scale(part, 1);
+    if (style === 'bangs') {
+      path('M-87 11 Q-99 -92 0 -98 Q97 -93 87 10 L69 -27 Q45 -22 20 -25 L13 -45 L12 -24 Q-16 -21 -41 -25 L-43 -39 L-48 -24 L-71 -29Z', hair);
+      for (const x of [-56, -41, -26, 30, 43]) oval(x, -55 + x * x / 200, 4, 6, shine, x * .008);
+    } else if (style === 'curls') {
+      for (let i = 0; i <= 10; i++) {
+        const angle = i * Math.PI / 10;
+        const x = Math.cos(angle) * 83, y = -10 - Math.sin(angle) * 68;
+        oval(x, y, 25 + i % 3, 27 + i % 4, hair);
+        if (i % 2) path(`M${x - 12} ${y - 7} q6 -12 17 -6`, shine, 5);
+      }
+      path('M-17 -56 Q-25 -34 -7 -36 Q5 -38 -2 -48', hair, 9);
+    } else if (style === 'swept') {
+      path('M-87 20 Q-102 -99 -5 -97 Q92 -100 99 38 Q71 20 46 -29 L54 -14 Q27 -49 -22 -69 Q-76 -54 -87 20Z', hair);
+      path('M-14 -79 Q18 -75 58 -28 Q18 -60 -14 -79', shine);
+      path('M-40 -69 Q-62 -60 -67 -45', shine, 5);
+    } else {
+      path('M-84 1 Q-85 -45 -104 -63 Q-84 -60 -70 -68 Q-56 -98 -81 -104 Q-43 -110 -25 -95 Q-8 -120 25 -110 L15 -97 Q64 -96 88 -55 L83 0 Q64 -42 43 -59 Q17 -42 -19 -44 L-9 -59 Q-42 -41 -70 -41Z', hair);
+      path('M-43 -76 Q-31 -83 -23 -79 M-11 -81 Q2 -91 16 -89', shine, 6);
+    }
+    c.restore();
+
+    const gaze = (flip ? -1 : 1) * (pose === 'look' ? 6 : 3);
+    at(gaze, 4, 1, 0, () => {
+      for (const d of [-1, 1]) {
+        at(d * spacing, 0, 1, 0, () => {
+          oval(d * 13, 21, 15, 9, '#fb655e91', d * -.12);
+          if (sleepy || laughing) {
+            path(laughing ? 'M-11 4 Q0 -13 11 4' : 'M-11 1 Q0 13 11 1', ink, 5);
+          } else {
+            const h = features.eye + (surprised ? 3 : 0);
+            oval(0, 0, surprised ? 10 : 8, h, '#39262a');
+            oval(-2, -4, 3, 3.4, '#fff9de');
+            oval(3, 4, 1.5, 1.5, '#f5b86f');
+            at(0, surprised ? -24 : -19, 1, worried ? d * .48 : 0, () => {
+              path('M-9 0 Q0 -5 9 0', ink, 4);
+            });
+          }
+        });
+      }
+      oval(0, 16, 5, 3.5, shadow);
+      at(0, mouth, 1, 0, () => {
+        c.scale(features.smile / 17, 1);
+        if (surprised) oval(0, 4, 9, 11, ink);
+        else if (worried) path('M-11 5 Q0 -4 11 5', ink, 4);
+        else if (laughing || mood === 'sing') {
+          if (laughing) path('M-22 -4 Q0 1 22 -4 C19 28 -19 28 -22 -4Z', ink);
+          else oval(0, 5, 13, 16, ink);
+          oval(0, 13, laughing ? 11 : 8, 6, '#f47770');
+        } else path(sleepy ? 'M-8 1 Q0 6 8 1' : 'M-16 0 Q0 18 16 0', ink, 4.5);
+      });
+    });
+  }
+
+  const scale = close ? 1.23 : 1;
+  const angle = (pose === 'fly' ? .23 : pose === 'run' ? .22 : pose === 'look' ? -.12 : 0) * (flip ? -1 : 1);
+  at(heroX, feet, scale, angle, () => {
     for (const d of [-1, 1]) {
       const x = d * (airborne || pose === 'run' ? 73 : 34);
       path('M' + d * 28 + ' -77 L' + x + ' -19', navy, 29);
       oval(x, -15, 24, 16, ink);
-      const handY = pose === 'give' ? -153 : airborne || (pose === 'wave' && d === (flip ? -1 : 1)) ? -221 : -94;
-      path('M' + d * 39 + ' -156 L' + d * 103 + ' ' + handY, gold, 34);
-      oval(d * 109, handY, 19, 19, red);
+      const raised = airborne || (pose === 'wave' && d === (flip ? -1 : 1));
+      const handY = pose === 'give' ? -153 : raised ? -222 : -94;
+      const handX = d * (raised ? 147 : 109);
+      path(`M${d * 39} -150 Q${d * 113} -144 ${handX} ${handY}`, gold, 34);
+      oval(handX, handY, 20, 22, red);
+      if (raised) oval(handX - d * 15, handY - 7, 8, 12, red, -d * .5);
     }
     path('M-49 -191 L-90 -55 Q0 -26 90 -55 L49 -191Z', gold);
     for (const y of [-126, -91]) oval(0, y, 7, 7, '#9f531f');
@@ -423,20 +521,8 @@ export function paint(canvas, scene, photo, page = 0) {
     oval(0, -265, 105, 103, cream);
     oval(-14, -401, 11, 26, green, -.72);
     oval(15, -397, 10, 24, leaf, .93);
-    c.save();
-    c.beginPath();
-    c.arc(0, -265, 96, 0, tau);
-    c.clip();
-    if (photo) {
-      c.drawImage(photo, -96, -361, 192, 192);
-    } else {
-      oval(0, -265, 99, 99, ink);
-      oval(0, -235, 84, 76, '#ffcb97');
-      oval(-40, -323, 61, 37, ink, -.53);
-      oval(52, -322, 64, 40, ink, .63);
-      smile(0, -242, 1.15);
-    }
-    c.restore();
+    const tilt = effect === 'sleep' ? .28 : pose === 'look' ? .19 : pose === 'give' ? .09 : 0;
+    at(0, -265, 1, flip ? -tilt : tilt, () => portrait(character ?? example, expression(scene)));
   });
 
   at(palX, feet, close ? 1.07 : .94, effect === 'sleep' && !squirrels ? .38 : airborne ? -.18 : .06, () => {
@@ -472,7 +558,14 @@ export function paint(canvas, scene, photo, page = 0) {
     path('M487 568 V502', green, 9);
     for (const d of [-1, 1]) oval(487 + d * 25, 503, 17, 34, green, d);
   }
-  if (effect === 'item') item(480, pose === 'give' ? 450 : airborne ? 355 : 261, 1.24);
+  // Leave the expression visible even on close-up flights.
+  const headX = heroX + 265 * scale * Math.sin(angle);
+  const headY = feet - 265 * scale * Math.cos(angle);
+  const clear = (x, y, radius) => Math.hypot(x - headX, y - headY) > 91 * scale + radius;
+  if (effect === 'item') {
+    const y = pose === 'give' ? 450 : airborne ? 355 : 261;
+    item(480, clear(480, y, 80) ? y : 450, 1.24);
+  }
   if (effect === 'bubbles' && line.includes('てがみ')) {
     oval(480, 292, 94, 94, '#fff9ff77');
     c.strokeStyle = cream;
@@ -480,8 +573,14 @@ export function paint(canvas, scene, photo, page = 0) {
     c.stroke();
     item(480, 292, 1.15, 'てがみ');
   }
-  if (effect === 'buns') for (let i = 0; i < 7; i++) item(91 + i * 128, 70 + rand() * 67, .85, 'ぱん');
-  if (effect === 'fish') for (let i = 0; i < 4; i++) fish(110 + i * 222, 90 + rand() * 68, 1.3, red);
+  if (effect === 'buns') for (let i = 0; i < 7; i++) {
+    const x = 91 + i * 128, y = 70 + rand() * 67;
+    if (clear(x, y, 42)) item(x, y, .85, 'ぱん');
+  }
+  if (effect === 'fish') for (let i = 0; i < 4; i++) {
+    const x = 110 + i * 222, y = 90 + rand() * 68;
+    if (clear(x, y, 74)) fish(x, y, 1.3, red);
+  }
   if (effect === 'halves') for (const d of [-1, 1]) at(480 + d * 36, 453, .95, d * .26, () => {
     oval(0, 0, 30, 42, red);
     oval(-5 * d, 0, 25, 37, cream);
@@ -498,15 +597,21 @@ export function paint(canvas, scene, photo, page = 0) {
     });
   }
   if (effect === 'bubbles') {
-    for (let i = 0; i < 14; i++) at(rand() * 960, 41 + rand() * 385, .25 + rand(), 0, () => {
-      oval(0, 0, 42, 42, '#fff9ff47');
-      c.strokeStyle = '#fffded';
-      c.lineWidth = 4;
-      c.stroke();
-      oval(-16, -22, 7, 10, 'white', .7);
-    });
+    for (let i = 0; i < 14; i++) {
+      const x = rand() * 960, y = 41 + rand() * 385, size = .25 + rand();
+      if (clear(x, y, 44 * size)) at(x, y, size, 0, () => {
+        oval(0, 0, 42, 42, '#fff9ff47');
+        c.strokeStyle = '#fffded';
+        c.lineWidth = 4;
+        c.stroke();
+        oval(-16, -22, 7, 10, 'white', .7);
+      });
+    }
   }
-  if (effect === 'stars' || dusk) for (let i = 0; i < 15; i++) star(rand() * 960, rand() * 228, .17 + rand() * .29, cream);
+  if (effect === 'stars' || dusk) for (let i = 0; i < 15; i++) {
+    const x = rand() * 960, y = rand() * 228, size = .17 + rand() * .29;
+    if (clear(x, y, 50 * size)) star(x, y, size, cream);
+  }
   if (!indoors && !station && !moon && !snow && !deep) for (const x of [24, 916]) {
     for (let i = 0; i < 17; i++) {
       oval(x + rand() * 139 - 60, 719, 21, 42 + rand() * 101, i % 2 ? green : '#42936a', rand() * 2 - 1);

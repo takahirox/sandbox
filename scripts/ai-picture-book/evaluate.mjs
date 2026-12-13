@@ -2,11 +2,11 @@
 import { writeFile } from 'node:fs/promises';
 import { chromium } from '../../workers/persistent-counter/node_modules/playwright/index.mjs';
 import { previewServer } from '../capture_screenshots.mjs';
-import { prepare, stream } from './sample.mjs';
+import { portraitFile, stream } from './sample.mjs';
 
 const samples = process.argv.includes('--samples');
 const server = await previewServer(process.argv[2] && !samples ? process.argv[2] : '.');
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--enable-precise-memory-info'] });
 try {
   console.log(browser.version());
   const page = await browser.newPage({ viewport: { width: 412, height: 820 } });
@@ -38,6 +38,15 @@ try {
     window.measure = async selector => {
       const s = window.stats = { render: [], jpegBytes: 0, frames: 0, gap: 0 };
       await frame();
+      s.heapStart = performance.memory.usedJSHeapSize;
+      if (selector === '#make') {
+        const start = now();
+        document.querySelector('#use').click();
+        s.portrait = now() - start;
+        if (document.querySelector('#make').disabled) throw Error('portrait failed');
+        await frame();
+        s.portraitFrame = now() - start;
+      }
       let last = window.started = now();
       function tick() {
         const t = now();
@@ -56,6 +65,7 @@ try {
       await frame();
       await frame();
       s.paint = now() - window.started;
+      s.heapEnd = performance.memory.usedJSHeapSize;
       return s;
     };
   });
@@ -72,7 +82,9 @@ try {
     if (!i || samples) {
       seed = [2, 17, 23, 43][i];
       await page.goto(server.origin + '/sandbox/projects/ai-picture-book/');
-      await prepare(page);
+      await page.fill('#name', 'そら');
+      await page.locator('#file').setInputFiles(await portraitFile(page));
+      await page.waitForSelector('#use:enabled');
     }
     const stats = await page.evaluate(sel => window.measure(sel), i && !samples ? '#again' : '#make');
     console.log(JSON.stringify(stats, (_, v) => typeof v === 'number' ? +v.toFixed(2) : v));

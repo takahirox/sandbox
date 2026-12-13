@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { chromium } from '../workers/persistent-counter/node_modules/playwright/index.mjs';
 import { previewServer } from '../scripts/capture_screenshots.mjs';
-import { prepare } from '../scripts/ai-picture-book/sample.mjs';
+import { prepare, portraitFile } from '../scripts/ai-picture-book/sample.mjs';
 import { effects, generateBook, loadModel, modelByteLimit, modelURL, parse, places, props } from '../projects/ai-picture-book/model.mjs';
 
 test('real int8 model varies openings, actions and endings within the reading bounds', async () => {
@@ -81,7 +81,7 @@ async function open(t, init, model) {
     const url = new URL(req.url());
     const file = url.pathname.slice(root.length);
     if (url.origin !== preview.origin || !url.pathname.startsWith(root) || url.search
-        || !['', 'app.mjs', 'shelf.mjs', 'portrait.mjs', 'art.mjs', 'style.css',
+        || !['', 'app.mjs', 'shelf.mjs', 'portrait.mjs', 'character.mjs', 'art.mjs', 'style.css',
           'model.mjs', 'worker.mjs', 'story-v2.bin'].includes(file) || req.method() !== 'GET') {
       errors.push('unexpected network request');
       return route.abort();
@@ -159,6 +159,15 @@ test('local portrait, literal name, turns, rotation, atomic save, reload without
   await page.click('#save');
   await page.getByText('ほぞんずみ').waitFor();
   assert.equal(paths.filter(path => path === 'story-v2.bin').length, 1);
+  const savedKeys = await page.evaluate(async () => {
+    const shelf = await import('./shelf.mjs');
+    const [cover] = await shelf.list();
+    const book = await shelf.read(cover.id);
+    return [Object.keys(cover).sort(), Object.keys(book).sort(),
+      ...book.pages.map(p => [...Object.keys(p).sort(), p.image.type])];
+  });
+  assert.deepEqual(savedKeys, [['id', 'image', 'title'], ['pages', 'title'],
+    ...Array(6).fill(['alt', 'image', 'text', 'image/jpeg'])]);
   paths.length = 0;
   await page.reload();
   await page.click('#library');
@@ -178,7 +187,7 @@ test('camera follows a gesture and stops on capture, cancel, late permission and
   const { page } = await open(t, () => {
     window.tracks = [];
     navigator.mediaDevices.getUserMedia = async () => {
-      const canvas = document.querySelector('#preview');
+      const canvas = window.cameraFrame;
       const stream = canvas.captureStream();
       window.tracks.push(...stream.getTracks());
       canvas.getContext('2d').fillRect(0, 0, 5, 5);
@@ -186,12 +195,22 @@ test('camera follows a gesture and stops on capture, cancel, late permission and
       return stream;
     };
   });
+  const file = await portraitFile(page);
+  await page.evaluate(async bytes => {
+    const frame = window.cameraFrame = document.createElement('canvas');
+    frame.width = frame.height = 384;
+    const bitmap = await createImageBitmap(new Blob([bytes]));
+    frame.getContext('2d').drawImage(bitmap, 0, 0);
+    bitmap.close();
+  }, new Uint8Array(file.buffer));
   const states = () => page.evaluate(() => tracks.map(t => t.readyState));
   assert.deepEqual(await states(), []);
   await page.click('#take');
   await page.click('#snap');
   await page.click('#use');
   assert.deepEqual(await states(), ['ended']);
+  await page.fill('#name', 'そら');
+  assert.ok(await page.isEnabled('#make'));
   await page.click('#take');
   await page.keyboard.press('Escape');
   await page.evaluate(() => { window.delay = true; });
@@ -411,13 +430,29 @@ test('legacy shelf records open and delete without using the new generator', asy
   assert.ok(!paths.some(path => /worker|model|bin/.test(path)));
 });
 
+test('changing the portrait changes the illustration but preserves the seeded story', async t => {
+  const { page } = await open(t);
+  async function firstPage(index) {
+    await prepare(page, 'そら', index);
+    await page.click('#make');
+    const [text, pixels] = await snapshot(page);
+    return { title: await page.textContent('#reader h1'), text, pixels };
+  }
+  const bob = await firstPage(0);
+  await page.reload(); // Clear recent titles so the worker repeats the same draw.
+  const curls = await firstPage(2);
+  assert.equal(bob.title, curls.title);
+  assert.equal(bob.text, curls.text);
+  assert.notDeepEqual(bob.pixels, curls.pixels);
+});
+
 test('repeat books vary even with the same seed and send only recent token IDs', async t => {
   const { page } = await open(t, () => {
     window.starts = [];
     window.Worker = class extends Worker {
-      postMessage(data) {
-        window.starts.push(structuredClone(data));
-        super.postMessage(data);
+      postMessage(...args) {
+        window.starts.push(structuredClone(args));
+        super.postMessage(...args);
       }
     };
   });
@@ -429,8 +464,110 @@ test('repeat books vary even with the same seed and send only recent token IDs',
     titles.add(await page.textContent('#reader h1'));
   }
   assert.equal(titles.size, 3);
-  const starts = await page.evaluate(() => window.starts);
+  const messages = await page.evaluate(() => window.starts);
+  assert.ok(messages.every(args => args.length === 1 && Array.isArray(args[0])));
+  const starts = messages.map(([ids]) => ids);
   assert.deepEqual(starts.map(ids => ids.length), [0, 1, 2]);
   assert.ok(starts.flat().every(Number.isInteger));
   assert.deepEqual(await page.evaluate(async () => [localStorage.length, sessionStorage.length, ...await indexedDB.databases()]), [0, 0]);
+});
+
+test('four crops produce distinct, stable drawing parameters and scene-driven expressions', async t => {
+  const { page } = await open(t);
+  const portraits = [];
+  for (let i = 0; i < 4; i++) {
+    await page.locator('#file').setInputFiles(await portraitFile(page, i));
+    await page.waitForSelector('#use:enabled');
+    const result = await page.evaluate(async () => {
+      const { fromCrop } = await import('./character.mjs');
+      const { paint, sample, expression } = await import('./art.mjs');
+      const crop = document.querySelector('.frame canvas');
+      const character = fromCrop(crop);
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage = () => { throw Error('bitmap pasted on page'); };
+      const scenes = [sample, { ...sample, pose: 'look', effect: 'rain' },
+        { ...sample, pose: 'look', effect: 'item' }, { ...sample, effect: 'sleep' },
+        { ...sample, pose: 'jump' }, { ...sample, effect: 'notes' }];
+      const moods = scenes.map(expression);
+      async function face(scene) {
+        paint(canvas, scene, character);
+        const bytes = ctx.getImageData(237, 312, 140, 106).data;
+        return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].join();
+      }
+      const first = await face(sample);
+      // Singing changes the mouth without changing the body or framing.
+      const singing = await face(scenes.at(-1));
+      scenes.forEach((scene, n) => paint(canvas, scene, character, n));
+      return { character, repeat: fromCrop(crop), frozen: Object.isFrozen(character),
+        first, singing, last: await face(sample), moods };
+    });
+    assert.ok(result.character && result.frozen);
+    assert.deepEqual(result.character, result.repeat);
+    assert.deepEqual(result.moods, ['smile', 'concern', 'surprise', 'sleep', 'joy', 'sing']);
+    assert.equal(result.first, result.last);
+    assert.notEqual(result.first, result.singing);
+    portraits.push(result);
+    await page.click('#use');
+    assert.ok(await page.isHidden('#portrait'));
+    assert.ok(await page.locator('.frame canvas').evaluate(c =>
+      c.getContext('2d').getImageData(0, 0, 384, 384).data.every(v => v === 0)));
+  }
+  assert.equal(new Set(portraits.map(p => p.first)).size, 4);
+  assert.deepEqual(portraits.map(p => p.character.style), ['bangs', 'tuft', 'curls', 'swept']);
+  assert.ok(portraits[0].character.jaw > portraits[1].character.jaw);
+  assert.ok(portraits[2].character.spacing > portraits[0].character.spacing);
+  assert.equal(portraits[3].character.length, 'long');
+});
+
+test('poor framing and unavailable pixel access give a recoverable retry', async t => {
+  const { page } = await open(t);
+  await page.fill('#name', 'そら');
+  await page.locator('#file').setInputFiles(await portraitFile(page));
+  await page.waitForSelector('#use:enabled');
+  await page.locator('.frame canvas').evaluate(c => c.getContext('2d').fillRect(0, 0, 384, 384));
+  await page.click('#use');
+  assert.ok(await page.isVisible('#retry:not(:empty)'));
+  assert.ok(await page.isDisabled('#make'));
+  await page.locator('input[type=range]').press('ArrowRight');
+  await page.evaluate(() => {
+    const original = CanvasRenderingContext2D.prototype.getImageData;
+    CanvasRenderingContext2D.prototype.getImageData = function () {
+      CanvasRenderingContext2D.prototype.getImageData = original;
+      throw new DOMException('unavailable');
+    };
+  });
+  await page.click('#use');
+  assert.ok(await page.isVisible('#error:not(:empty)'));
+  assert.ok(await page.isDisabled('#make'));
+  await prepare(page);
+  assert.ok(await page.isEnabled('#make'));
+});
+
+test('a pre-illustration shelf book opens byte-for-byte without portrait or story processing', async t => {
+  const { page, paths } = await open(t);
+  const oldImage = await readFile(new URL('../docs/portrait-before1.jpg', import.meta.url));
+  await page.evaluate(async bytes => {
+    const shelf = await import('./shelf.mjs');
+    const image = new Blob([bytes], { type: 'image/jpeg' });
+    await shelf.store({ title: 'そら', pages: Array(6).fill({ text: 'もり', alt: 'そら', image }) });
+  }, new Uint8Array(oldImage));
+  await page.reload();
+  await page.evaluate(() => {
+    CanvasRenderingContext2D.prototype.getImageData = () => { throw Error('unexpected readback'); };
+    const create = URL.createObjectURL;
+    window.images = new Map();
+    URL.createObjectURL = blob => {
+      const url = create(blob);
+      window.images.set(url, blob);
+      return url;
+    };
+  });
+  await page.click('#library');
+  await page.click('.cover');
+  const bytes = await page.locator('article img').evaluate(async image =>
+    new Uint8Array(await window.images.get(image.src).arrayBuffer()));
+  assert.ok(oldImage.equals(bytes));
+  assert.equal(await page.textContent('article p'), 'もり');
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v2.bin'));
 });
