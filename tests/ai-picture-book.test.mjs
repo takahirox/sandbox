@@ -4,30 +4,59 @@ import { after, before, test } from 'node:test';
 import { chromium } from '../workers/persistent-counter/node_modules/playwright/index.mjs';
 import { previewServer } from '../scripts/capture_screenshots.mjs';
 import { prepare, portraitFile } from '../scripts/ai-picture-book/sample.mjs';
-import { loadModel, modelURL, parse } from '../projects/ai-picture-book/model.mjs';
+import { effects, generateBook, loadModel, modelByteLimit, modelURL, parse, places, props } from '../projects/ai-picture-book/model.mjs';
 
-test('real int8 decoder generates a variety of six-page event sequences', async () => {
-  const bytes = await readFile(modelURL);
-  const model = loadModel(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
+test('real int8 model varies openings, actions and endings within the reading bounds', async () => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  const openings = new Set(), actions = new Set(), endings = new Set(), texts = new Set();
+  const recent = [];
   let seed = 78;
-  const events = new Set(), texts = new Set();
   for (let i = 0; i < 64; i++) {
-    const book = model.generate(() => (seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 2 ** 32);
+    const book = model.generate(() => (seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 2 ** 32, recent);
     assert.equal(book.pages.length, 6);
-    assert.equal(book.pages.at(-1).effect, 'sunset');
-    assert.ok(book.pages.every(p => p.friend === book.friend && !/[<>]/.test(p.line)));
-    events.add(book.pages.map(p => p.effect).join());
+    assert.ok(!recent.includes(book.titleId));
+    recent.unshift(book.titleId);
+    if (recent.length > 6) recent.pop();
+    assert.match(book.title, /^[ぁ-んー]+$/u);
+    assert.ok(book.pages[0].line.includes('$H'));
+    for (const p of book.pages) {
+      assert.equal(p.friend, book.friend);
+      assert.match(p.line.replaceAll('$H', 'そら'), /^[ぁ-んー、。「」　…]{7,52}$/u);
+      assert.ok(places.includes(p.place));
+      assert.ok(p.effect === 'item' ? props.includes(p.prop) : effects.includes(p.effect));
+    }
+    openings.add(book.title);
+    actions.add(book.pages.slice(1, 5).map(p => p.effect).join());
+    endings.add(book.pages[5].effect);
     texts.add(book.pages.map(p => p.line).join());
   }
-  assert.ok(events.size >= 8 && texts.size >= 60);
+  assert.ok(openings.size >= 20 && actions.size >= 20 && endings.size >= 6 && texts.size >= 55);
+});
+
+test('sampling retries an invalid proposal, then fails closed after five attempts', () => {
+  let calls = 0;
+  const model = { generate: () => ++calls === 2 ? { title: 'ほし' } : null };
+  assert.deepEqual(generateBook(model, []), { attempts: 2, title: 'ほし' });
+  assert.equal(generateBook(model, []), null);
+  assert.equal(calls, 7);
+});
+
+test('reject malformed, unsafe, unsupported, repeated and incomplete output', () => {
   assert.throws(() => loadModel(new ArrayBuffer(24)));
-  const fields = [{ words: ['@もり','>おか','+くま','*ほし'] },
+  assert.throws(() => loadModel(new ArrayBuffer(modelByteLimit + 1)));
+  const fields = [{ words: ['!おさんぽ', '@もり', '+くま'] },
     ...Array.from({ length: 6 }, (_, i) => ({
-      words: [String(i + 1), 'here', 'run', i === 5 ? 'sunset' : 'clear', 'left', '$Hと' + 'あ'.repeat(i + 4) + '。'],
+      words: ['$Hと' + 'あ'.repeat(i + 4), '。', 'run:はな', i === 2 ? '@おか' : '=', 'left'],
     }))];
-  assert.ok(parse(fields));
-  fields[2].words[5] = '<script>。';
-  assert.equal(parse(fields), null);
+  assert.equal(parse(fields).pages[5].place, 'おか');
+  assert.equal(parse(fields.slice(1)), null);
+  for (const [row, col, bad] of [[0, 0, '!<b>'], [0, 1, '@?'], [0, 2, '+?'], [1, 0, 'なまえがないよ'],
+    [2, 0, '<script>'], [2, 0, '$Xがいるよ'], [2, 0, '「とじてない'], [2, 0, 'あ'.repeat(53)],
+    [2, 0, fields[1].words[0]], [2, 2, 'run:unknown'], [2, 3, '@?'], [6, 1, '…']]) {
+    const copy = structuredClone(fields);
+    copy[row].words[col] = bad;
+    assert.equal(parse(copy), null, bad);
+  }
 });
 
 let browser, preview;
@@ -53,12 +82,12 @@ async function open(t, init, model) {
     const file = url.pathname.slice(root.length);
     if (url.origin !== preview.origin || !url.pathname.startsWith(root) || url.search
         || !['', 'app.mjs', 'shelf.mjs', 'portrait.mjs', 'character.mjs', 'art.mjs', 'style.css',
-          'model.mjs', 'worker.mjs', 'story-v1.bin'].includes(file) || req.method() !== 'GET') {
+          'model.mjs', 'worker.mjs', 'story-v2.bin'].includes(file) || req.method() !== 'GET') {
       errors.push('unexpected network request');
       return route.abort();
     }
     paths.push(file);
-    if (model && file === 'story-v1.bin') return model(route);
+    if (model && file === 'story-v2.bin') return model(route);
     if (file === 'worker.mjs') {
       // Fix only the worker's random stream, still running the real trained weights.
       const response = await route.fetch();
@@ -101,15 +130,7 @@ async function snapshot(page) {
 }
 
 test('local portrait, literal name, turns, rotation, atomic save, reload without inference and deletion', async t => {
-  const { page, paths } = await open(t, () => {
-    window.messages = [];
-    window.Worker = class extends Worker {
-      postMessage(...args) {
-        window.messages.push(args);
-        super.postMessage(...args);
-      }
-    };
-  });
+  const { page, paths } = await open(t);
   assert.ok(await page.isDisabled('#make'));
   const name = '<b>そら</b>';
   const before = await page.locator('#preview').evaluate(canvas => canvas.toDataURL());
@@ -121,7 +142,6 @@ test('local portrait, literal name, turns, rotation, atomic save, reload without
   assert.equal(await page.locator('article b').count(), 0);
   const first = await snapshot(page);
   assert.ok(first[0].includes(name));
-  assert.deepEqual(await page.evaluate(() => window.messages), [['start']]);
   assert.deepEqual(await page.evaluate(() => indexedDB.databases()), []);
   await fits(page, 390, 800, 1);
   await page.mouse.move(320, 285);
@@ -138,7 +158,7 @@ test('local portrait, literal name, turns, rotation, atomic save, reload without
   await page.click('#prev');
   await page.click('#save');
   await page.getByText('ほぞんずみ').waitFor();
-  assert.equal(paths.filter(path => path === 'story-v1.bin').length, 1);
+  assert.equal(paths.filter(path => path === 'story-v2.bin').length, 1);
   const savedKeys = await page.evaluate(async () => {
     const shelf = await import('./shelf.mjs');
     const [cover] = await shelf.list();
@@ -154,7 +174,7 @@ test('local portrait, literal name, turns, rotation, atomic save, reload without
   await page.click('.cover');
   assert.deepEqual(await snapshot(page), first);
   assert.ok(await page.isDisabled('#save'));
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v1.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v2.bin'));
   await page.click('#library');
   page.once('dialog', d => d.dismiss());
   await page.click('.remove');
@@ -333,7 +353,7 @@ test('a full shelf lets the reader free space and explicitly save the same illus
   await page.click('#library');
   await page.getByRole('button', { name: title, exact: true }).click();
   assert.deepEqual(await readAll(), original);
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v1.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v2.bin'));
 });
 
 test('denied camera, bad file and canceled decode allow local recovery', async t => {
@@ -357,6 +377,99 @@ test('denied camera, bad file and canceled decode allow local recovery', async t
   assert.ok(await page.evaluate(() => window.released));
   await prepare(page);
   assert.ok(await page.isEnabled('#make'));
+});
+
+test('all scene cues render distinctly on a fixed stage and fit the saved JPEG limit', async t => {
+  const { page } = await open(t);
+  const result = await page.evaluate(async ({ places, props, effects }) => {
+    const { paint, sample } = await import('./art.mjs');
+    const { pageLimit } = await import('./shelf.mjs');
+    const canvas = document.createElement('canvas');
+    const hashes = new Set();
+    const scenes = [
+      ...places.map(place => ({ place })),
+      ...props.map(prop => ({ prop, effect: 'item' })),
+      ...effects.filter(effect => effect !== 'clear').map(effect => ({ effect, prop: 'りんご' })),
+    ];
+    for (const scene of scenes) {
+      paint(canvas, { ...sample, ...scene });
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .9));
+      if (!blob || blob.size > pageLimit) return scene;
+      const hash = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+      hashes.add(String(new Uint8Array(hash)));
+    }
+    return hashes.size === scenes.length;
+  }, { places, props, effects });
+  assert.equal(result, true);
+});
+
+test('legacy shelf records open and delete without using the new generator', async t => {
+  const { page, paths } = await open(t);
+  await page.evaluate(async () => {
+    const image = await new Promise(resolve => document.querySelector('#preview').toBlob(resolve, 'image/jpeg'));
+    const title = 'そらと うさぎ';
+    const pages = Array(6).fill({ image, text: 'そらは　うさぎに　あいました。', alt: 'もりの そらと うさぎ' });
+    await new Promise((resolve, reject) => {
+      const req = indexedDB.open('sandbox-picture-books', 1);
+      req.onupgradeneeded = () => {
+        req.result.createObjectStore('books').add({ title, pages }, 'old');
+        req.result.createObjectStore('covers').add({ title, image, id: 'old' }, 'old');
+      };
+      req.onerror = reject;
+      req.onsuccess = () => { req.result.close(); resolve(); };
+    });
+  });
+  await page.click('#library');
+  await page.click('.cover');
+  assert.equal(await page.textContent('article p'), 'そらは　うさぎに　あいました。');
+  assert.equal(await page.getAttribute('article img', 'alt'), 'もりの そらと うさぎ');
+  await page.click('#library');
+  page.once('dialog', dialog => dialog.accept());
+  await page.click('.remove');
+  await page.getByText('まだ えほんが ないよ').waitFor();
+  assert.ok(!paths.some(path => /worker|model|bin/.test(path)));
+});
+
+test('changing the portrait changes the illustration but preserves the seeded story', async t => {
+  const { page } = await open(t);
+  async function firstPage(index) {
+    await prepare(page, 'そら', index);
+    await page.click('#make');
+    const [text, pixels] = await snapshot(page);
+    return { title: await page.textContent('#reader h1'), text, pixels };
+  }
+  const bob = await firstPage(0);
+  await page.reload(); // Clear recent titles so the worker repeats the same draw.
+  const curls = await firstPage(2);
+  assert.equal(bob.title, curls.title);
+  assert.equal(bob.text, curls.text);
+  assert.notDeepEqual(bob.pixels, curls.pixels);
+});
+
+test('repeat books vary even with the same seed and send only recent token IDs', async t => {
+  const { page } = await open(t, () => {
+    window.starts = [];
+    window.Worker = class extends Worker {
+      postMessage(...args) {
+        window.starts.push(structuredClone(args));
+        super.postMessage(...args);
+      }
+    };
+  });
+  await prepare(page);
+  const titles = new Set();
+  for (let i = 0; i < 3; i++) {
+    await page.click(i ? '#again' : '#make');
+    await page.waitForSelector('article img');
+    titles.add(await page.textContent('#reader h1'));
+  }
+  assert.equal(titles.size, 3);
+  const messages = await page.evaluate(() => window.starts);
+  assert.ok(messages.every(args => args.length === 1 && Array.isArray(args[0])));
+  const starts = messages.map(([ids]) => ids);
+  assert.deepEqual(starts.map(ids => ids.length), [0, 1, 2]);
+  assert.ok(starts.flat().every(Number.isInteger));
+  assert.deepEqual(await page.evaluate(async () => [localStorage.length, sessionStorage.length, ...await indexedDB.databases()]), [0, 0]);
 });
 
 test('four crops produce distinct, stable drawing parameters and scene-driven expressions', async t => {
@@ -456,5 +569,5 @@ test('a pre-illustration shelf book opens byte-for-byte without portrait or stor
     new Uint8Array(await window.images.get(image.src).arrayBuffer()));
   assert.ok(oldImage.equals(bytes));
   assert.equal(await page.textContent('article p'), 'もり');
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v1.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v2.bin'));
 });
