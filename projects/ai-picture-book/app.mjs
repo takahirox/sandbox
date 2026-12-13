@@ -11,7 +11,7 @@ const spread = find('#spread');
 const covers = find('#covers');
 const wide = matchMedia('(min-width: 680px) and (orientation: landscape), (min-width: 1000px)');
 const report = message => { find('#error').textContent = message; };
-let photo, current, pending, worker, timeout, revision = 0;
+let character, current, pending, worker, timeout, revision = 0;
 
 function show(view, title = '') {
   revision++;
@@ -71,7 +71,7 @@ function read(state) {
   show('reader', book.title);
   current = state;
   updateSave();
-  const repeat = photo && !saved;
+  const repeat = character && !saved;
   if (!document.body.inert) find('#again').onclick = repeat ? generate : create;
   find('#again').textContent = repeat ? 'もういっさつ つくる' : 'あたらしく つくる';
   drawPages();
@@ -88,12 +88,12 @@ function turn(direction) {
 
 function create() {
   show('create');
-  make.disabled = !photo || !name.value.trim();
+  make.disabled = !character || !name.value.trim();
 }
 
 function encode(scene, number) {
   const canvas = document.createElement('canvas');
-  paint(canvas, scene, photo, number);
+  paint(canvas, scene, character, number);
   return new Promise((resolve, reject) => {
     canvas.toBlob(image => {
       canvas.width = 0;
@@ -105,7 +105,7 @@ function encode(scene, number) {
 
 function generate() {
   const hero = name.value.trim();
-  if (!photo || !hero) return create();
+  if (!character || !hero) return create();
   show('busy');
   const id = revision;
   const progress = find('progress');
@@ -187,12 +187,12 @@ async function library() {
 
 function start() {
   paint(find('#preview'), sample);
-  setupPortrait(image => {
-    photo = image;
-    paint(find('#preview'), sample, photo);
+  setupPortrait(drawing => {
+    character = drawing;
+    paint(find('#preview'), sample, character);
     make.disabled = !name.value.trim();
   }, report);
-  name.oninput = () => { make.disabled = !photo || !name.value.trim(); };
+  name.oninput = () => { make.disabled = !character || !name.value.trim(); };
   name.onkeydown = e => { if (!e.isComposing && e.key === 'Enter' && !make.disabled) generate(); };
   find('#home').onclick = find('#new').onclick = find('#cancel').onclick = create;
   find('#library').onclick = library;
@@ -237,7 +237,7 @@ function start() {
     if (Math.abs(dx) > Math.max(42, Math.abs(e.clientY - swipe.clientY))) turn(dx < 0 ? 1 : -1);
   };
   window.addEventListener('pagehide', () => {
-    photo = null;
+    character = null;
     name.value = '';
     paint(find('#preview'), sample);
     create();

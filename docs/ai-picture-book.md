@@ -2,10 +2,12 @@
 
 [Open the picture book](../projects/ai-picture-book/index.html) on HTTPS or
 localhost. Use the [Sandbox preview](../README.md#build-and-preview-locally)
-for local development. The camera and image chooser both lead to a circular
-crop guide. Drag or use arrow keys to center the face and adjust the slider
-to zoom. Enter a name, create a book and turn pages with the buttons, arrows
-or a horizontal swipe. The repeat button reuses the current portrait and name.
+for local development. The camera and image chooser both lead to an oval
+guide. Center one front-facing head including the hair, line up both eyes
+with the dotted line, and use the slider to zoom. Drag or use arrow keys
+to move the picture. Check the illustrated preview after confirming. Enter a
+name, create a book and turn pages with the buttons, arrows or a horizontal
+swipe. The repeat button reuses the current portrait and name.
 The book logo returns to setup.
 
 ## What generates the book
@@ -46,11 +48,9 @@ its place.
 
 The [Canvas renderer](../projects/ai-picture-book/art.mjs) layers original
 shapes for the environment, character bodies, animal features, props and
-effects. Each generated framing changes scale or side. The crop travels with
-the yellow hood as the child runs, jumps or flies. The face remains a photo
-cutout with the same expression. The camera preview and capture are mirrored.
-Manual alignment works without face detection, identity matching or attribute
-inference. Backgrounds may show through a loose crop. Hands can miss props,
+effects. Each generated framing changes scale or side. The same illustrated
+child wears a yellow hood and red scarf throughout. Expressions follow the
+generated pose and effect. Hands can miss props,
 effects may overlap characters and similar poses can make consecutive pages
 look alike. The model has a finite vocabulary, six environments, six animals
 and six props. It can repeat familiar story beats, especially greetings and
@@ -67,9 +67,10 @@ endings. It cannot invent arbitrary new drawable objects.
   including late grants. File input accepts JPEG, PNG and WebP up to 20 MiB,
   with a 50-megapixel check **after** decode. Very large inputs can still
   strain the browser decoder. The app clears the file input and closes the
-  bitmap when editing ends. A 256 × 256 crop and name stay in memory for
-  repeat books and are cleared on page exit. Original files, EXIF and
-  separate biometric records are never saved.
+  bitmap and clears the editing canvas when editing ends. Only the drawing
+  parameters and name stay in memory for repeat books, cleared on page exit.
+  The worker never receives either. Original files, EXIF, pixel samples and
+  drawing parameters are never saved in a book.
 - Only **ほんだなに いれる** writes a book. An IndexedDB transaction stores
   its title, six texts, image descriptions and six flattened 960 × 720 JPEGs,
   plus a cover entry using the first image. The shelf holds 12 books with
@@ -77,7 +78,8 @@ endings. It cannot invent arbitrary new drawable objects.
   requires confirmation. Reopening reads the saved bytes without invoking
   generation. Browser storage can be blocked, cleared or evicted. Anyone
   sharing this browser profile and scripts on the same origin can potentially
-  read saved names and faces. Leaving an unsaved book discards it.
+  read saved names and images. Older books still include photographic faces.
+  They reopen unchanged. Returning to setup discards an unsaved book.
 
 ## Reproduce
 
@@ -107,16 +109,25 @@ the parser, with 64 unique text sequences and 12 different effect sequences.
 Browser tests also corrupt the weights and stall the worker to exercise
 failure, timeout and cancellation.
 
-## Four browser runs
+## Illustrated portraits
+
+[Issue #80](https://github.com/takahirox/sandbox/issues/80) replaces the
+fixed photographic face. The camera preview and capture are mirrored.
+[The portrait comparison](picture-book-portraits.md) includes the technique,
+limitations, before and after pages, current measurements and reproduction
+commands.
+
+## Original browser runs for issue #78
+
+The rest of this document records the original photo-cutout release. Its
+benchmark, sizes and sample sheets predate the illustrated portraits.
 
 Measured on an Apple M4 Max with 64 GiB RAM, macOS arm64, Playwright headless
 Chromium 153.0.8010.12, 412 × 820 CSS pixels, loopback HTTP, no throttling.
 This is a desktop measurement. Real Pixel 7a performance remains unknown.
-The [benchmark](../scripts/ai-picture-book/evaluate.mjs) submits the same
-[synthetic face](../scripts/ai-picture-book/sample.mjs) and name そら each time.
-Pass `--samples` to replace the four contact sheets with new stochastic
-outputs. The viewport has one visible page. The first run starts in a fresh
-context. Subsequent runs reuse the tab and create a fresh worker each time.
+The original benchmark submitted the same synthetic face and
+name そら each time. The viewport has one visible page. The first run starts
+in a fresh context. Subsequent runs reuse the tab and create a fresh worker each time.
 The server provides no explicit long-lived cache policy, so repeats include
 any local refetch cost. No external network latency was simulated.
 
