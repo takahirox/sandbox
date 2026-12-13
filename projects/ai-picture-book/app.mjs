@@ -1,4 +1,5 @@
 import { paint, sample } from './art.mjs';
+import { setupNarration } from './narration.mjs';
 import { setupPortrait } from './portrait.mjs';
 import * as shelf from './shelf.mjs';
 
@@ -13,9 +14,10 @@ const wide = matchMedia('(min-width: 680px) and (orientation: landscape), (min-w
 const report = message => { find('#error').textContent = message; };
 // Only vocabulary indices of successful openings, scoped to this document.
 const recent = [];
-let character, current, pending, worker, timeout, revision = 0;
+let character, current, pending, worker, timeout, narration, revision = 0;
 
 function show(view, title = '') {
+  narration?.stop();
   revision++;
   clearTimeout(timeout);
   worker?.terminate();
@@ -45,22 +47,35 @@ function picture(blob, alt = '') {
   return img;
 }
 
+// Keep the exact reading position even when the layout groups pages in pairs.
+const pageWidth = () => wide.matches ? 2 : 1;
+const spreadStart = index => index - index % pageWidth();
+
+function markPage() {
+  const offset = current.index - spreadStart(current.index);
+  for (const [i, page] of [...spread.children].entries()) {
+    page.setAttribute('aria-current', i === offset ? 'page' : 'false');
+  }
+}
+
 function drawPages() {
   if (!current) return;
   clearImages(spread);
-  const width = wide.matches ? 2 : 1;
-  current.index -= current.index % width;
-  const { book, index } = current;
-  for (const page of book.pages.slice(index, index + width)) {
+  const { pages } = current.book;
+  const start = spreadStart(current.index);
+  const end = Math.min(start + pageWidth(), pages.length);
+  for (const page of pages.slice(start, end)) {
     const article = document.createElement('article');
     const text = document.createElement('p');
     text.textContent = page.text;
     article.append(page.image instanceof HTMLCanvasElement ? page.image : picture(page.image, page.alt), text);
     spread.append(article);
   }
-  find('#position').value = (width === 2 ? (index + 1) + '–' + (index + 2) : index + 1) + ' / 6';
-  find('#prev').disabled = index === 0;
-  find('#next').disabled = index + width === 6;
+  markPage();
+  const range = end > start + 1 ? (start + 1) + '–' + end : end;
+  find('#position').value = range + ' / ' + pages.length;
+  find('#prev').disabled = start === 0;
+  find('#next').disabled = end === pages.length;
 }
 
 function updateSave() {
@@ -72,6 +87,7 @@ function read(state) {
   const { book, saved } = state;
   show('reader', book.title);
   current = state;
+  narration?.prepare();
   updateSave();
   const repeat = character && !saved;
   if (!document.body.inert) find('#again').onclick = repeat ? generate : create;
@@ -79,13 +95,20 @@ function read(state) {
   drawPages();
 }
 
+function goTo(index) {
+  const sameSpread = spreadStart(current.index) === spreadStart(index);
+  current.index = index;
+  if (sameSpread) markPage();
+  else drawPages();
+  if (spread.getBoundingClientRect().top < 0) spread.scrollIntoView();
+}
+
 function turn(direction) {
   if (!current) return;
-  const next = current.index + direction * (wide.matches ? 2 : 1);
-  if (next < 0 || next >= 6) return;
-  current.index = next;
-  drawPages();
-  if (spread.getBoundingClientRect().top < 0) spread.scrollIntoView();
+  const next = spreadStart(current.index) + direction * pageWidth();
+  if (next < 0 || next >= current.book.pages.length) return;
+  narration.stop();
+  goTo(next);
 }
 
 function create() {
@@ -125,7 +148,8 @@ function generate() {
       if (id !== revision) return;
       worker.terminate();
       worker = null;
-      if (data?.pages?.length !== 6) return fail();
+      if (!Array.isArray(data?.pages) || !data.pages.length) return fail();
+      progress.max = data.pages.length;
       try {
         const pages = [];
         for (const scene of data.pages) {
@@ -190,6 +214,7 @@ async function library() {
 }
 
 function start() {
+  narration = setupNarration(() => current, goTo);
   paint(find('#preview'), sample);
   setupPortrait(drawing => {
     character = drawing;
