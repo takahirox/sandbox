@@ -260,6 +260,54 @@ test('concurrent saves respect the shelf limit and a deleted slot can be reused'
   assert.deepEqual(result, [12, 12, true, 12]);
 });
 
+test('a full shelf lets the reader free space and explicitly save the same illustrated book', async t => {
+  const { page, paths } = await open(t);
+  const limit = await page.evaluate(async () => {
+    const shelf = await import('./shelf.mjs');
+    const image = await new Promise(resolve => document.querySelector('#preview').toBlob(resolve, 'image/jpeg', .3));
+    const pages = Array(6).fill({ text: 'もり', image });
+    await Promise.all(Array.from({ length: shelf.bookLimit }, (_, i) => shelf.store({ title: 'もり' + i, pages })));
+    return shelf.bookLimit;
+  });
+  async function readAll() {
+    const pages = [await snapshot(page)];
+    for (let i = 1; i < 6; i++) {
+      await page.click('#next');
+      pages.push(await snapshot(page));
+    }
+    return pages;
+  }
+  await prepare(page);
+  await page.click('#make');
+  const original = await readAll();
+  const title = await page.textContent('#reader h1');
+  paths.length = 0;
+  await page.click('#save');
+  await page.getByText('ほんだなが いっぱいです。').waitFor();
+  await page.click('#library');
+  page.once('dialog', d => d.accept());
+  await page.locator('.remove').first().click();
+  await page.waitForFunction(n => document.querySelectorAll('.cover').length === n, limit - 1);
+  await page.getByRole('button', { name: 'えほんに もどる' }).click();
+  assert.equal(await page.textContent('#position'), '6 / 6');
+  assert.deepEqual(await snapshot(page), original[5]);
+  const remaining = await page.evaluate(async () => {
+    const shelf = await import('./shelf.mjs');
+    return (await shelf.list()).map(item => item.title);
+  });
+  assert.equal(remaining.length, limit - 1);
+  assert.ok(!remaining.includes(title));
+  await page.click('#save');
+  await page.getByText('ほぞんずみ').waitFor();
+  await page.click('#library');
+  assert.ok(await page.isHidden('#resume'));
+  await page.reload();
+  await page.click('#library');
+  await page.getByRole('button', { name: title, exact: true }).click();
+  assert.deepEqual(await readAll(), original);
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v1.bin'));
+});
+
 test('denied camera, bad file and canceled decode allow local recovery', async t => {
   const { page } = await open(t, () => {
     navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('denied', 'NotAllowedError'); };
