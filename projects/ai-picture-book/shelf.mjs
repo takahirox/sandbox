@@ -1,6 +1,9 @@
 // Atomic count + insert across tabs. Read covers separately from full books.
+import { maxPages } from './limits.mjs';
+
 export const bookLimit = 12;
 export const pageLimit = 512 * 1024;
+const imageBudget = 6 * 1024 * 1024;
 
 function transaction(mode, run) {
   return new Promise((resolve, reject) => {
@@ -34,8 +37,13 @@ export const remove = id => transaction('readwrite', (books, covers) => {
 });
 
 export async function store(book) {
-  if (!Array.isArray(book.pages) || !book.pages.length || book.pages.some(page => !(page.image instanceof Blob)
-      || page.image.type !== 'image/jpeg' || page.image.size > pageLimit)) throw Error();
+  if (!Array.isArray(book.pages) || !book.pages.length || book.pages.length > maxPages) throw Error();
+  let bytes = 0;
+  for (const { image } of book.pages) {
+    if (!(image instanceof Blob) || image.type !== 'image/jpeg' || image.size > pageLimit) throw Error();
+    bytes += image.size;
+  }
+  if (bytes > imageBudget) throw Error();
   const id = crypto.randomUUID();
   const count = await transaction('readwrite', (books, covers) => {
     const request = books.count();
