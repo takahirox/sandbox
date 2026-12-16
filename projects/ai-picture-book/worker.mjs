@@ -1,6 +1,6 @@
 import { generateBook, loadModel, modelURL, modelByteLimit } from './model.mjs';
 
-const expected = '679cbcf0231b2a634a1092d1cc71a61e7e4183d091975b9daf1969c36bfabcaf';
+const expected = '237a6f66a6d5fb9afa7abf6a5240904f5094c6523fe0c069cd6eac7c9ace5153';
 
 self.onmessage = async ({ data: recent }) => {
   try {

@@ -52,79 +52,21 @@ Both local utterances emitted start and end events and the reader displayed
 **おしまい** on page two. This checks the browser integration without rating
 voice quality or testing a physical phone.
 
-## Longer stories for [#86](https://github.com/takahirox/sandbox/issues/86)
+## Current model for [#88](https://github.com/takahirox/sandbox/issues/88)
 
-See the [three complete illustrated books and measurements](picture-book-long.md)
-for the same child in different stories, including two takes on a sleepy train.
+[Training, provenance, browser measurements and three complete illustrated books](picture-book-v4.md)
+cover the new local model. It learns event sequences from 184 Japanese children's
+stories, with another 29 set aside. The model chooses a path from an opening
+problem to a compatible solution using Japanese scene vocabulary. Local
+rules keep the pages short, bind the same child and animal, and select
+illustration cues. Short passages can recur. An opening can take different
+routes to the same ending.
 
-The [offline teacher](../scripts/ai-picture-book/teacher.py) retains 32
-starting situations with two complications and two initial responses each.
-It now gives the child time to investigate. For example, when a rainbow
-loses its color, the child follows the missing colors into the rain and
-finds them inside droplets. The child can paint the rainbow back or turn
-the drops into colored bubbles. These decisions have consequences. A
-restored bridge can stretch too thin while trying to help a stranded
-traveler. Bubbles can reveal a fish whose entire sea is shrinking.
-
-Eighteen developments each branch again. Compatible paths meet at ten
-shared situations with alternative resolutions. A child and companion
-can dig a channel from a rock pool, for instance, then discover why a
-fish still won't leave. Its family needs a wider turn. Each training
-row follows one connected path, with variations in phrases, dialogue,
-places and companions. The Japanese material is original, written for
-this project. No external texts, weights, real names, photos or services
-are used. The teacher, art and exported weights are covered by the
-[project MIT license](../projects/ai-picture-book/LICENSE.txt).
-
-### Training and export
-
-[Training](../scripts/ai-picture-book/train_book.py) starts from random
-weights and predicts the next token over a whole book. The 25,600 examples
-span 16–24 pages, with 14,812 distinct rows including stage directions.
-A token groups up to three short Japanese phrases. The last group on
-each page includes punctuation, pose, object or effect and location
-change. Grouping keeps sequences within 76 tokens including boundaries,
-compared with 69 for six pages. This trades some freedom to recombine
-individual words for shorter inference and more context per step.
-
-The 1,344-token vocabulary, 64-wide embeddings and 160-unit GRU give
-410,880 parameters. The [QGR1 exporter](../scripts/kids-ai-quiz/train.py)
-quantizes each weight row to signed int8 with a float32 scale, retaining
-float32 biases. I used macOS arm64, Python 3.13.13, seed 86 for Python
-and PyTorch, four CPU threads, AdamW at 0.004, batches of 48, gradient
-norm clipping at 1 and 3,000 updates. The binary ships ready to use.
-Library and CPU differences may change the hash. When changing weights,
-update the asset version and worker digest together.
-
-```sh
-uv run --no-project --with torch==2.8.0 --with numpy==2.3.2 python scripts/ai-picture-book/train_book.py
-shasum -a 256 projects/ai-picture-book/story-v3.bin
-# 679cbcf0231b2a634a1092d1cc71a61e7e4183d091975b9daf1969c36bfabcaf
-node --test tests/ai-picture-book.test.mjs
-```
-
-### From a model draw to a book
-
-The [worker](../projects/ai-picture-book/worker.mjs) verifies the SHA-256
-digest before expanding the weights. The [decoder](../projects/ai-picture-book/model.mjs)
-samples the title, place, companion, text and illustration cues with
-temperature 0.85 and a cutoff of 3% of the peak weight. Framing is
-sampled independently. One recurrent state spans all page breaks.
-The model samples a newline to continue and an end token to finish.
-An early stop, unfinished final sentence or continuation after page 24
-rejects the proposal. The decoder checks line length, hiragana-centered
-text, quotes, supported cues, a named opening and distinct lines. It
-uses one companion throughout. There is no prescribed event sequence
-at inference. The offline teacher and training rows stay out of the site.
-
-At most eight steps per field, five attempts and a 15-second overall
-timer bound each job. The [app](../projects/ai-picture-book/app.mjs)
-binds the name literally. It reuses the [illustrated portrait](picture-book-portraits.md)
-on every page. After each [Canvas drawing](../projects/ai-picture-book/art.mjs)
-it yields to asynchronous JPEG encoding at quality 0.85, releases the
-canvas and checks for cancellation. The progress bar counts completed
-pages. The reader opens once all images are ready, keeping turns, saving
-and narration independent of generation. Failed jobs return to setup.
+The worker checks the digest of `story-v4.bin` and makes up to five
+proposals. The main thread inserts the name literally and draws and encodes
+one page at a time. A job can be canceled during inference or between
+images. The 15-second deadline, failure recovery and storage format remain
+unchanged. No books, name or pictures go to a server.
 
 ## Local data and limits
 
@@ -155,6 +97,82 @@ and narration independent of generation. Failed jobs return to setup.
   sharing this browser profile and scripts on the same origin can potentially
   read saved names and images. Six-page books reopen and narrate unchanged.
   Some early books still include photographic faces. Returning to setup discards an unsaved book.
+
+## Historical v3 longer stories for [#86](https://github.com/takahirox/sandbox/issues/86)
+
+This section describes [the v3 code and weights](https://github.com/takahirox/sandbox/tree/4d48c1e44879677b29a3e869852f3bbb8035f7f1).
+Use that revision to reproduce these historical commands and examples.
+See the [three complete illustrated books and measurements](picture-book-long.md)
+for the same child in different stories, including two takes on a sleepy train.
+
+The [offline teacher](../scripts/ai-picture-book/teacher.py) retains 32
+starting situations with two complications and two initial responses each.
+It now gives the child time to investigate. For example, when a rainbow
+loses its color, the child follows the missing colors into the rain and
+finds them inside droplets. The child can paint the rainbow back or turn
+the drops into colored bubbles. These decisions have consequences. A
+restored bridge can stretch too thin while trying to help a stranded
+traveler. Bubbles can reveal a fish whose entire sea is shrinking.
+
+Eighteen developments each branch again. Compatible paths meet at ten
+shared situations with alternative resolutions. A child and companion
+can dig a channel from a rock pool, for instance, then discover why a
+fish still won't leave. Its family needs a wider turn. Each training
+row follows one connected path, with variations in phrases, dialogue,
+places and companions. The Japanese material is original, written for
+this project. No external texts, weights, real names, photos or services
+are used. The teacher, art and exported weights are covered by the
+[project MIT license](https://github.com/takahirox/sandbox/blob/4d48c1e44879677b29a3e869852f3bbb8035f7f1/projects/ai-picture-book/LICENSE.txt).
+
+### Training and export
+
+[Training](../scripts/ai-picture-book/train_book.py) starts from random
+weights and predicts the next token over a whole book. The 25,600 examples
+span 16–24 pages, with 14,812 distinct rows including stage directions.
+A token groups up to three short Japanese phrases. The last group on
+each page includes punctuation, pose, object or effect and location
+change. Grouping keeps sequences within 76 tokens including boundaries,
+compared with 69 for six pages. This trades some freedom to recombine
+individual words for shorter inference and more context per step.
+
+The 1,344-token vocabulary, 64-wide embeddings and 160-unit GRU give
+410,880 parameters. The [QGR1 exporter](../scripts/kids-ai-quiz/train.py)
+quantizes each weight row to signed int8 with a float32 scale, retaining
+float32 biases. I used macOS arm64, Python 3.13.13, seed 86 for Python
+and PyTorch, four CPU threads, AdamW at 0.004, batches of 48, gradient
+norm clipping at 1 and 3,000 updates. The binary ships ready to use.
+Library and CPU differences may change the hash. When changing weights,
+update the asset version and worker digest together.
+
+```sh
+uv run --no-project --with torch==2.8.0 --with numpy==2.3.2 python scripts/ai-picture-book/train_book.py
+shasum -a 256 projects/ai-picture-book/story-v3.bin
+# 679cbcf0231b2a634a1092d1cc71a61e7e4183d091975b9daf1969c36bfabcaf
+node --test tests/ai-picture-book.test.mjs
+```
+
+### From a model draw to a book
+
+The [worker](https://github.com/takahirox/sandbox/blob/4d48c1e44879677b29a3e869852f3bbb8035f7f1/projects/ai-picture-book/worker.mjs) verifies the SHA-256
+digest before expanding the weights. The [decoder](https://github.com/takahirox/sandbox/blob/4d48c1e44879677b29a3e869852f3bbb8035f7f1/projects/ai-picture-book/model.mjs)
+samples the title, place, companion, text and illustration cues with
+temperature 0.85 and a cutoff of 3% of the peak weight. Framing is
+sampled independently. One recurrent state spans all page breaks.
+The model samples a newline to continue and an end token to finish.
+An early stop, unfinished final sentence or continuation after page 24
+rejects the proposal. The decoder checks line length, hiragana-centered
+text, quotes, supported cues, a named opening and distinct lines. It
+uses one companion throughout. There is no prescribed event sequence
+at inference. The offline teacher and training rows stay out of the site.
+
+At most eight steps per field, five attempts and a 15-second overall
+timer bound each job. The [app](https://github.com/takahirox/sandbox/blob/4d48c1e44879677b29a3e869852f3bbb8035f7f1/projects/ai-picture-book/app.mjs)
+binds the name literally. It reuses the [illustrated portrait](picture-book-portraits.md)
+on every page. After each [Canvas drawing](https://github.com/takahirox/sandbox/blob/4d48c1e44879677b29a3e869852f3bbb8035f7f1/projects/ai-picture-book/art.mjs)
+it yields to asynchronous JPEG encoding at quality 0.85, releases the
+canvas and checks for cancellation. The progress bar counts completed
+pages. The reader opens once all images are ready, keeping turns, saving
+and narration independent of generation. Failed jobs return to setup.
 
 ## Historical comparison for [#81](https://github.com/takahirox/sandbox/issues/81)
 

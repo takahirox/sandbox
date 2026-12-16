@@ -220,8 +220,8 @@ export function paint(canvas, scene, character, page = 0) {
   const library = place === 'としょかん', bakery = place === 'ぱんや', station = place === 'えき';
   const indoors = library || bakery;
   const sea = place === 'うみべ', snow = place === 'ゆきやま', sky = place === 'くものうえ';
-  const rain = effect === 'rain', dusk = effect === 'sunset';
-  const night = moon || (!deep && !indoors && (effect === 'stars' || (sky && effect === 'sleep')));
+  const rain = scene.raining || effect === 'rain', dusk = effect === 'sunset';
+  const night = scene.night || moon || effect === 'moon' || (!deep && !indoors && (effect === 'stars' || (sky && effect === 'sleep')));
   const bg = c.createLinearGradient(0, 0, 0, 550);
   bg.addColorStop(0, night ? '#171742' : deep ? '#54d2cc' : dusk ? '#ed867b' : rain ? '#748ea6' : '#6bcfd7');
   bg.addColorStop(1, night ? '#565991' : deep ? '#09527c' : dusk ? '#ffe199' : '#fff4c2');
@@ -341,6 +341,58 @@ export function paint(canvas, scene, character, page = 0) {
   const airborne = pose === 'fly' || pose === 'jump';
   const feet = pose === 'fly' ? (close ? 520 : 452) : airborne ? 535 : 610;
   for (const x of [heroX, palX]) oval(x, 611, airborne ? 73 : 111, 17, '#573c472a');
+  // The event can outlast a change of scenery, e.g. moonlight over a town.
+  if (scene.night && effect !== 'stars') {
+    for (let i = 0; i < 20; i++) star(rand() * 960, rand() * 190, .12, cream);
+  }
+  if (effect === 'moon') {
+    oval(492, 112, 80, 80, '#fff2b2');
+    oval(468, 92, 18, 11, '#efd49e');
+    oval(520, 145, 15, 18, '#efd49e');
+  }
+  if (effect === 'bird') at(470, 166, .94, -.13, () => {
+    path('M-45 0 L-109 -26 L-91 14 L-30 24Z', navy);
+    oval(-13, 0, 63, 42, '#2e8aba');
+    oval(27, 5, 31, 30, '#ffd568');
+    oval(43, -29, 33, 33, '#2e8aba');
+    path('M70 -39 L101 -25 L69 -18Z', gold);
+    oval(52, -39, 5, 7, ink);
+    oval(-34, -31, 28, 57, navy, -.72);
+    for (const x of [-11, 7]) path('M' + x + ' 37 v12 h8', ink, 4);
+  });
+  if (effect === 'cloud') cloud(466, 152, 1.36);
+  if (effect === 'oak') tree(489, 541, 1.46, '#3c9352');
+  if (effect === 'path') path('M478 475 Q650 520 372 720 H648 Q687 523 500 475Z', '#e4b673');
+  if (effect === 'stream') {
+    path('M0 629 Q260 591 480 637 T960 618 V720 H0Z', '#4eb5ce');
+    for (let i = 0; i < 12; i++) oval(rand() * 960, 666 + rand() * 48, 29, 3, '#c0f3fa');
+  }
+  if (effect === 'wind') {
+    for (let i = 0; i < 3; i++) at(90 + i * 167, 91 + i * 74, 1, -.08, () => {
+      path('M0 0 Q160 48 327 0 C409 -24 298 -98 298 -31', cream, 8);
+      oval(190, -16, 26, 9, leaf, -.47);
+      oval(68, 42, 20, 7, green, .39);
+    });
+  }
+  if (effect === 'shine') {
+    path('M457 0 L179 554 H788 L510 0Z', '#fff7af99');
+    for (let i = 0; i < 14; i++) star(342 + rand() * 276, 52 + rand() * 302, .2 + rand() * .3, cream);
+  }
+  if (effect === 'wave') {
+    for (let x = 0; x < 1020; x += 120) {
+      oval(x, 392, 84, 48, cream);
+      oval(x, 408, 85, 54, '#379fca');
+    }
+  }
+  if (effect === 'town') {
+    at(481, 171, .85, 0, () => {
+      path('M-47 278 V0 H47 V278Z', '#fa9963');
+      path('M-66 0 L0 -98 L66 0Z', navy);
+      oval(0, 59, 37, 37, cream);
+      path('M0 31 V59 L22 65', ink, 6);
+    });
+  }
+  if (effect === 'snow') for (let i = 0; i < 38; i++) oval(rand() * 960, rand() * 600, 9, 9, cream);
   if (effect === 'tree') tree(489, 541, 1.46, '#3c9352', true);
 
   if (sky && line.includes('まど')) {
@@ -590,7 +642,12 @@ export function paint(canvas, scene, character, page = 0) {
       item(480 + d * 15, 552, .41, 'りんご');
     }
   }
-  if (effect === 'seed') {
+  if (effect === 'seed' && /たね/.test(line) && !line.includes('めを')) {
+    for (const x of [445, 486, 527]) {
+      oval(x, 546, 19, 28, '#96582c', .6);
+      oval(x - 4, 542, 6, 14, '#f6c586', .6);
+    }
+  } else if (effect === 'seed') {
     oval(486, 572, 53, 14, '#ab6338');
     path('M487 568 V502', green, 9);
     for (const d of [-1, 1]) oval(487 + d * 25, 503, 17, 34, green, d);
