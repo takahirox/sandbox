@@ -149,9 +149,18 @@ export function loadModel(buffer) {
     if (!book) return null;
     // Carry the same subject through discovery, payoff and coda.
     const chick = book.pages[0].effect === 'chick';
+    const glasses = book.pages[0].effect === 'glasses';
     const blueFlower = book.pages.at(-2).prop === 'あおいはな';
     let night = false, raining = false;
     for (const [i, page] of book.pages.entries()) {
+      const previous = book.pages[i - 1];
+      if (glasses) page.glasses = true;
+      if (page.effect === 'bird' && previous?.effect === 'whiteBird') page.effect = previous.effect;
+      if (page.effect === 'oak' && ['silverOak', 'snowOak'].includes(previous?.effect)) page.effect = previous.effect;
+      // Keep the number on later seed pages without repeating the cut apple or leaf.
+      if (['hangingSeed', 'leafSeed', 'singleSeed'].includes(page.effect)) page.seedCount = 1;
+      if (page.effect === 'seedStar') page.seedCount = 5;
+      if (page.effect === 'seed' && previous?.seedCount) page.seedCount = previous.seedCount;
       if (chick && page.effect === 'bird' && i < book.pages.length - 2) page.effect = 'chick';
       if (blueFlower && (page.prop === 'はな' || (i === book.pages.length - 1 && page.effect === 'stream'))) {
         page.prop = 'あおいはな';
@@ -187,7 +196,9 @@ export function generateBook(model, recent, random = Math.random) {
 export const places = 'もり うみべ おか はなばたけ ゆきやま くものうえ うみのそこ えき おしろ つき まち としょかん ぱんや'.split(' ');
 const friends = ['うさぎ', 'くま', 'ねこ', 'きつね', 'ぱんだ', 'たぬき'];
 export const props = 'あおいはな おうかん かい かがみ すず たいこ たこ てがみ はな ぱん ふうせん ふで ふね ほし ほん ぼうし りんご'.split(' ');
-export const effects = 'bird chick cloud moon oak path shine snow stream clock wave wind bubbles buns clear door fish halves meal notes rain rainbow seed shadow sleep snowman stars sunset tracks train tree'.split(' ');
+export const effects = ('bird whiteBird chick cloud moon oak silverOak snowOak path shine snow stream clock wave wind ' +
+  'bubbles buns clear door fish fruitPair glasses halves meal notes rain rainbow seed singleSeed hangingSeed leafSeed ' +
+  'seedStar shadow treeShadow sleep snowman stars sunset tracks train tree').split(' ');
 
 // References are literal. The worker never sees the name or image.
 export function parse(fields, titleId) {

@@ -1,7 +1,7 @@
 # Japanese picture books from story events
 
 For [#88](https://github.com/takahirox/sandbox/issues/88), the [reader](ai-picture-book.md)
-now ships a **101,352-byte** statistical model. On the same 64 seeds as
+now ships a **101,447-byte** statistical model. On the same 64 seeds as
 [v3](picture-book-long.md), 64 books finished on the first try. None repeated a
 full training work. Of 2,016 pairs of generated books, none shared even half
 of the shorter book's distinct normalized 12-character passages. V3 had 76
@@ -135,7 +135,11 @@ from a work without memorizing its wording. No v3 teacher rows enter v4.
    `おか!種木待つ,雪木作る` keeps a newly grown or snow-built tree
    from remembering last year's promise. The chick stays grounded until
    the kite ride. The blue flower keeps its color through discovery,
-   sniffing and reflection. These constraints cover annotated conflicts
+   sniffing and reflection. The decoder keeps the seed count and the
+   bird or tree color across consecutive views of the same subject.
+   Separate cues show five seeds in a star, two fruits between branches
+   and the shadow of a tree. The child's glasses follow the portrait
+   throughout よるのめがね. These constraints cover annotated conflicts
    and cannot establish general story coherence. Both resolution pages
    use the specified location (defaulting to the opening) and, where required, daylight,
    night or rain. This lets the child bring flowers back to the snow.
@@ -162,7 +166,7 @@ cache=$(mktemp -d)
 python3 scripts/ai-picture-book/corpus.py fetch "$cache"
 python3 scripts/ai-picture-book/train_events.py "$cache"
 shasum -a 256 projects/ai-picture-book/story-v4.bin
-# affd41a27a7f5bdaef9177b4342c3543a622cb7185fe3788983f840d32290352
+# 3c08d3eba432e5a608fdcd7515662b2a2cf517ff3c4f7f6f5fe007db5159b87f
 python3 -m unittest discover -s tests -v
 node --test tests/ai-picture-book.test.mjs
 node --test tests/gallery.test.mjs
@@ -323,7 +327,9 @@ decode and two frames. Gap is the longest animation-frame interval.
 | v4 3 | 19 | 2.4 | 0.7 | 9.2 | 319.3 | 366.4 | 22 | 17.3 |
 | v4 4 | 16 | 2.4 | 0.8 | 9.1 | 270.1 | 317.1 | 19 | 17.3 |
 
-Model bytes fell from 492,112 to 101,352 uncompressed. A separate idle
+Model bytes fell from 492,112 to 101,447 uncompressed. The timing and
+memory measurements used the 101,352-byte export before the illustration
+cue updates. The learned counts stayed identical. A separate idle
 document loaded each model with GC before and after. CDP used JS heap
 and backing-store deltas were +92,632 and +2,145,499 bytes for v3 and
 +429,236 and +11 for v4. This includes any retained response buffer and
