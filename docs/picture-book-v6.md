@@ -1,4 +1,8 @@
-# Whole-story Japanese picture books
+# Historical v6 whole-story Japanese picture books
+
+[V7](picture-book-v7.md) supersedes this model. Use
+[revision b3472df](https://github.com/takahirox/sandbox/tree/b3472df17bd3e01bb93978b0e567f79c7143c472)
+for the following code, weights and reproduction steps.
 
 For [#92](https://github.com/takahirox/sandbox/issues/92), the
 [reader](ai-picture-book.md) now samples one continuous story with a
@@ -84,7 +88,7 @@ distillation set for consistency and endings.
 
 ## Browser inference
 
-The [3,253,013-byte model](../projects/ai-picture-book/story-v6.bin)
+The [3,253,013-byte model](https://github.com/takahirox/sandbox/blob/b3472df17bd3e01bb93978b0e567f79c7143c472/projects/ai-picture-book/story-v6.bin)
 has 3,053,248 trainable parameters.
 The [worker](../projects/ai-picture-book/worker.mjs) checks SHA-256 before
 expanding row-scaled int8 matrices. The [decoder](../projects/ai-picture-book/model.mjs)

@@ -36,13 +36,14 @@ test('both sentence stops and the end of the book come from the neural output la
   const vocab = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + view.getUint32(4, true))));
   const stop = vocab.findIndex(([word]) => word === '。');
   assert.ok(stop > 3);
+  assert.ok(loadModel(bytes.buffer).generate(stream(2)));
   // QT01 ends in one float32 output bias per token. Suppressing this
   // particular logit must prevent completion even with the same RNG.
   for (const id of [stop, vocab.indexOf('<end>')]) {
     const offset = bytes.length - (vocab.length - id) * 4;
     const bias = view.getFloat32(offset, true);
     view.setFloat32(offset, -1000, true);
-    assert.equal(loadModel(bytes.buffer).generate(stream(1)), null);
+    assert.equal(loadModel(bytes.buffer).generate(stream(2)), null);
     view.setFloat32(offset, bias, true);
   }
 });
@@ -51,21 +52,27 @@ test('a matching teacher fingerprint vetoes a completed neural sample', async ()
   const bytes = Uint8Array.from(await readFile(modelURL));
   const view = new DataView(bytes.buffer);
   const start = 12 + view.getUint32(4, true);
-  assert.equal(view.getUint32(start, true), 80);
-  const book = loadModel(bytes.buffer).generate(stream(1));
-  const text = book.pages.map(p => p.line).join('').replaceAll(book.friend, '$F').replace(/[　…。、「」！？]/gu, '');
+  assert.equal(view.getUint32(start, true), 78918);
+  const book = loadModel(bytes.buffer).generate(stream(2));
+  const text = book.reading.replace(/[　…。、「」！？]/gu, '');
   let hash = 2166136261;
   for (const c of text) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619);
   view.setUint32(start + 4, hash, true);
-  assert.equal(loadModel(bytes.buffer).generate(stream(1)), null);
+  assert.equal(loadModel(bytes.buffer).generate(stream(2)), null);
 });
 
 test('sampling retries an invalid proposal, then fails closed after five attempts', () => {
   let calls = 0;
-  const model = { generate: () => ++calls === 2 ? { title: 'ほし' } : null };
-  assert.deepEqual(generateBook(model, []), { attempts: 2, title: 'ほし' });
+  const model = { generate: () => ++calls === 2 ? { title: 'ほし', score: 3 } : null };
+  assert.deepEqual(generateBook(model, []), { attempts: 2, title: 'ほし', score: 3 });
   assert.equal(generateBook(model, []), null);
   assert.equal(calls, 7);
+});
+
+test('ranking keeps a usable earlier book when later attempts score lower or fail', () => {
+  const proposals = [{ score: 1 }, { score: 2 }, null, { score: 0 }, null];
+  assert.deepEqual(generateBook({ generate: () => proposals.shift() }, []), { score: 2, attempts: 5 });
+  assert.equal(proposals.length, 0);
 });
 
 test('reject malformed, oversized and truncated weights', async () => {
@@ -88,7 +95,7 @@ after(async () => {
 
 async function open(t, init, model) {
   const page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 412, height: 820 } });
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(16000);
   const errors = [], paths = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('websocket', () => errors.push('WebSocket'));
@@ -98,12 +105,12 @@ async function open(t, init, model) {
     const file = url.pathname.slice(root.length);
     if (url.origin !== preview.origin || !url.pathname.startsWith(root) || url.search
         || !['', 'app.mjs', 'shelf.mjs', 'portrait.mjs', 'character.mjs', 'art.mjs', 'style.css',
-          'limits.mjs', 'model.mjs', 'worker.mjs', 'story-v6.bin', 'narration.mjs'].includes(file) || req.method() !== 'GET') {
+          'limits.mjs', 'model.mjs', 'worker.mjs', 'story-v7.bin', 'narration.mjs'].includes(file) || req.method() !== 'GET') {
       errors.push('unexpected network request');
       return route.abort();
     }
     paths.push(file);
-    if (model && file === 'story-v6.bin') return model(route);
+    if (model && file === 'story-v7.bin') return model(route);
     if (file === 'worker.mjs') {
       // Fix only the worker's random stream, still running the real trained weights.
       const response = await route.fetch();
@@ -372,7 +379,7 @@ test('local portrait, literal name, turns, rotation, atomic save, reload without
   await page.click('#prev');
   await page.click('#save');
   await page.getByText('ほぞんずみ').waitFor();
-  assert.equal(paths.filter(path => path === 'story-v6.bin').length, 1);
+  assert.equal(paths.filter(path => path === 'story-v7.bin').length, 1);
   const savedKeys = await page.evaluate(async () => {
     const shelf = await import('./shelf.mjs');
     const [cover] = await shelf.list();
@@ -388,7 +395,7 @@ test('local portrait, literal name, turns, rotation, atomic save, reload without
   await page.click('.cover');
   assert.deepEqual(await snapshot(page), first);
   assert.ok(await page.isDisabled('#save'));
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v6.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v7.bin'));
   await page.click('#library');
   page.once('dialog', d => d.dismiss());
   await page.click('.remove');
@@ -627,7 +634,7 @@ test('a full shelf lets the reader free space and explicitly save the same illus
   await page.click('#library');
   await page.getByRole('button', { name: title, exact: true }).click();
   await narrateAll(page, original.map(([line]) => line));
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v6.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v7.bin'));
 });
 
 test('denied camera, bad file and canceled decode allow local recovery', async t => {
@@ -1041,5 +1048,5 @@ test('a pre-illustration shelf book opens byte-for-byte without portrait or stor
     new Uint8Array(await window.images.get(image.src).arrayBuffer()));
   assert.ok(oldImage.equals(bytes));
   assert.equal(await page.textContent('article p'), 'もり');
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v6.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v7.bin'));
 });

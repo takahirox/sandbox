@@ -1,7 +1,7 @@
 import { minPages, maxPages } from './limits.mjs';
 
-export const modelURL = new URL('./story-v6.bin', import.meta.url);
-export const modelByteLimit = 5 * 1024 * 1024;
+export const modelURL = new URL('./story-v7.bin', import.meta.url);
+export const modelByteLimit = 9 * 1024 * 1024;
 
 const context = 256;
 
@@ -11,10 +11,10 @@ export function loadModel(buffer) {
   const data = new DataView(buffer);
   const width = data.getUint16(8, true), depth = data.getUint8(10), heads = data.getUint8(11);
   if (buffer.byteLength > modelByteLimit || data.getUint32(0) !== 0x51543031 ||
-      width !== 192 || depth !== 4 || heads !== 6) throw Error('Unrecognized story model');
+      width !== 256 || depth !== 6 || heads !== 4) throw Error('Unrecognized story model');
   const size = data.getUint32(4, true);
   const vocab = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(buffer, 12, size)));
-  if (!Array.isArray(vocab) || vocab.length !== 4096 ||
+  if (!Array.isArray(vocab) || vocab.length !== 5120 ||
       vocab.slice(0, 4).join() !== '<pad>,<book>,<end>,<untitled>' ||
       vocab.slice(4).some(w => !Array.isArray(w) || w.length !== 3
         || typeof w[0] !== 'string' || typeof w[1] !== 'string' || typeof w[2] !== 'boolean'
@@ -42,7 +42,7 @@ export function loadModel(buffer) {
   }
 
   const count = data.getUint32(offset, true);
-  if (count > 4096) throw Error('Invalid fingerprint count');
+  if (!count || count > 100000) throw Error('Invalid fingerprint count');
   offset += 4;
   const copies = new Set();
   for (let i = 0; i < count; i++, offset += 4) copies.add(data.getUint32(offset, true));
@@ -128,9 +128,13 @@ function project(out, weights, input, residual) {
 }
 
 export function generateBook(model, recent, random = Math.random) {
+  let best;
   for (let attempts = 1; attempts <= 5; attempts++) {
     const book = model.generate(random, recent);
-    if (book) return { ...book, attempts };
+    if (book && (!best || book.score > best.score)) best = book;
+    if (best && (best.score >= 2.6 || attempts === 5)) {
+      return { ...best, attempts };
+    }
   }
   return null;
 }
@@ -144,6 +148,7 @@ export const effects = ('bird whiteBird chick cloud moon oak silverOak snowOak p
   'shadow treeShadow sleep snowman stars sunset tracks train tree').split(' ');
 
 const cues = {
+  雪だるま: 'snowman', 貝殻: 'かい', 流れ星: 'stars', 鏡: 'かがみ', りんご: 'りんご', 電車: 'train', 太鼓: 'たいこ',
   花: 'はな', 音: 'notes', 歌: 'notes', 雨: 'rain', 風: 'wind', 空: 'cloud', 雲: 'cloud',
   光: 'shine', 太陽: 'shine', 星: 'stars', 月: 'moon', 鳥: 'bird', 小鳥: 'bird',
   木: 'oak', 枝: 'oak', 葉: 'oak', 林: 'oak', 森: 'oak', 海: 'wave', 波: 'wave', 船: 'ふね',
@@ -277,38 +282,108 @@ function fingerprint(tokens) {
   return hash >>> 0;
 }
 
+// Resolve readings that depend on the following counter or noun. Keep the
+// original surface forms for illustration and the model IDs for copy checks.
+function readings(tokens) {
+  const pairs = { 一人: 'ひとり', 二人: 'ふたり', 一匹: 'いっぴき', 一歩: 'いっぽ',
+    一本: 'いっぽん', 一つ: 'ひとつ', 二つ: 'ふたつ', 大喜び: 'おおよろこび' };
+  const single = { 木の下: 'きのした', 木の実: 'きのみ', 土: 'つち' };
+  const result = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const [word, kana, join] = tokens[i];
+    const pair = word + tokens[i + 1]?.[0];
+    const weather = word === '降り' && tokens.slice(Math.max(0, i - 3), i)
+      .some(([noun]) => noun === '雨' || noun === '雪');
+    if (pairs[pair]) {
+      result.push([pair, pairs[pair], false]);
+      i++;
+    } else {
+      result.push([word, weather ? 'ふり' : single[word] || kana, join || result.at(-1)?.[0] === 'お']);
+    }
+  }
+  return result;
+}
+
 function sampler(vocab, step, copies) {
-  const topics = new Set('星 花 雪 風 海 帽子 月 雨 雲 鳥 手紙 船 種 影 本 風船 時計 歌 パン 鈴'.split(' '));
+  const topics = new Set(('星 花 雪 風 海 帽子 月 雨 雲 鳥 手紙 船 種 影 本 風船 時計 歌 パン 鈴 ' +
+    '木 森 空 魚 光 山 川 雪だるま 太陽 波 貝 小鳥 虹 池 鏡 りんご 電車 太鼓').split(' '));
+  const motifs = new Set([...topics, ...('宇宙 妖精 石 村 絵 動物 願い 水 魔法 ロボット 生き物 貝殻 宝物 ' +
+    '宝 精霊 音楽 道 地図 虫 家 町 秘密 流れ星 箱 庭 飛行機 城 島 色 蝶 音 砂 葉 木の実 枝 夜空 巣 ' +
+    'お母さん お父さん おばあさん おじいさん 家族 犬 花びら 橋 窓 時計台').split(' ')]);
+  const details = vocab.flatMap(([word, , join], i) => motifs.has(word) && !join ? [i] : []);
+  const companion = vocab.findIndex(w => w[0] === '$F');
   const titles = vocab.flatMap(([word, , join], i) => topics.has(word) && !join ? [i] : []);
   const hero = vocab.findIndex(w => w[0] === '$H');
+  const time = vocab.findIndex(w => w[0] === '時間');
   const stop = vocab.findIndex(w => w[0] === '。');
-  if (titles.length !== topics.size || hero < 4 || stop < 4) throw Error('Incomplete vocabulary');
+  if (titles.length !== topics.size || time < 4 || companion < 4 || hero < 4 || stop < 4) throw Error('Incomplete vocabulary');
   const allowed = vocab.flatMap(([word], i) => i >= 4 && !/怖|悪魔|戦|争|殴|殺|死|血|裸/.test(word) ? [i] : []);
+  // Frequent generic words can dominate sampling at read-aloud temperature.
+  // A logit discount leaves them available when the context supports them.
+  const common = vocab.flatMap(([word], i) =>
+    /^(?:みんな|遊ん|遊ぶ|遊び|楽しい|一緒|思い出|冒険)$/.test(word) ? [i] : []);
   allowed.push(2); // End of the whole narrative, distinct from a sentence stop.
 
   return function generate(random = Math.random, recent = []) {
-    const [titleId] = sample(step(1, 0), titles.filter(i => !recent.includes(i)), random, 1.8);
+    const [titleId] = sample(step(1, 0), titles.filter(i => !recent.includes(i)), random, 2.8);
     const [titleWord, title] = vocab[titleId];
-    step(titleId, 1);
+    const [motif] = sample(step(titleId, 1), details.filter(i => i !== titleId), random, 1.1);
+    step(motif, 2);
+    step(companion, 3);
     const ids = [hero];
-    let quoted = false, surprise = 0;
+    let quoted = false, surprise = 0, total = 0;
     const sentences = new Set();
     let sentence = '';
-    for (let pos = 2; pos < context; pos++) {
+    for (let pos = 4; pos < context; pos++) {
       const logits = step(ids.at(-1), pos);
-      const [token, cost] = sample(logits, allowed, random, .75);
+      for (const i of common) logits[i] -= ids.includes(i) ? 1.5 : .85;
+      if (vocab[ids.at(-1)][0] === '楽しい') logits[time] -= 2;
+      // Reduce the chance of verbatim loops without banning repeated names,
+      // dialogue tags or sentence endings.
+      if (ids.length >= 6) {
+        for (let i = 5; i < ids.length; i++) {
+          if (ids[i - 1] === ids.at(-1) && ids[i - 2] === ids.at(-2) && ids[i - 3] === ids.at(-3)
+              && ids[i - 4] === ids.at(-4) && ids[i - 5] === ids.at(-5)) logits[ids[i]] -= 1.5;
+        }
+      }
+      // Let the network close the book after a resolution instead of
+      // starting a second adventure or appending a generic summary.
+      if (ids.at(-1) === stop && !quoted && pos > 102) logits[2] += Math.min(2, (pos - 102) / 20);
+      const [token, cost] = sample(logits, allowed, random, .64);
       // Discard a run of unlikely continuations before it derails the
       // narrative. An isolated unusual word is fine.
-      surprise = Math.max(0, surprise + cost - .55);
-      if (surprise > 9) return null;
+      total += cost;
+      surprise = Math.max(0, surprise + cost - 1.65);
+      if (surprise > 14) return null;
       if (token === 2) {
         if (quoted || ids.at(-1) !== stop || !ids.includes(titleId)) return null;
         const tokens = ids.map(i => vocab[i]);
         if (copies.has(fingerprint(tokens))) return null;
         const friend = friends[Math.floor(random() * friends.length)];
-        const pages = paginate(tokens, friend);
+        const pages = paginate(readings(tokens), friend);
         if (!pages || new Set(pages.map(p => p.line)).size !== pages.length) return null;
-        return { title, titleId, friend, pages: illustrate(pages, titleWord, friend, random) };
+        // Rank complete proposals. Reward a callback and use of the second
+        // predicted detail, and prefer fluent continuations to unlikely runs.
+        const surface = tokens.map(t => t[0]).join('');
+        // Discard common role collisions and immediate loops such as XのX.
+        if (/^\$Hが(?:住ん|いた。)|花子|太郎|新しい\$F|たくさんの\$F|\$Fがたくさん|\$Fができ/u.test(surface)
+            || /(\$[HF])[やとの]\1|\$[HF]はただの|\$Fに(?:なり|なっ)|\$Fを(?:作|つく)|(.{4,})\2/u.test(surface)
+            || ids.some((id, i) => details.includes(id) && ids[i+2] === id && vocab[ids[i+1]][0] === 'の')) {
+          return null;
+        }
+        const opening = ids.slice(0, Math.ceil(ids.length * .4));
+        const ending = ids.slice(Math.floor(ids.length * .7));
+        const callback = opening.some(id => details.includes(id) && ending.includes(id));
+        const earlyFriend = ids.slice(0, Math.ceil(ids.length * .65)).includes(companion);
+        const repeated = /(.{9,}).+\1/u.test(surface);
+        const summary = /楽しい(?:時間|思い出|冒険)|心に残|楽しく過ご/.test(surface);
+        const score = Number(callback) + .65 * Number(ids.includes(motif)) + Number(earlyFriend)
+          + .35 * Number(/しかし|でも|ところが|どうし|そこで|やっと|ようやく|ついに/.test(surface))
+          + Number(surface.includes('「')) - total / ids.length
+          - Number(repeated) - .65 * Number(summary);
+        const reading = tokens.map(t => t[1]).join('');
+        return { title, titleId, friend, score, surface, motif, reading,
+          pages: illustrate(pages, titleWord, friend, random) };
       }
       const word = vocab[token][0];
       if (word === '、' && !sentence) return null;

@@ -155,7 +155,7 @@ try {
         }
         return sheet.toDataURL('image/jpeg', .88).split(',')[1];
       }, stats.model.pages);
-      await writeFile('docs/picture-book-v6-' + seed + '.jpg', Buffer.from(jpg, 'base64'));
+      await writeFile('docs/picture-book-v7-' + seed + '.jpg', Buffer.from(jpg, 'base64'));
     }
   }
 } finally {
