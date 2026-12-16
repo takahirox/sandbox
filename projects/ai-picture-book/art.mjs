@@ -1,6 +1,7 @@
 // Original cut-paper shapes. Coordinates are in a 960 × 720 spread half.
 const ink = '#422f32', cream = '#fff3cf', red = '#e74a31', gold = '#ffbb29';
 const green = '#216952', leaf = '#6cad58', navy = '#254758';
+const petalBlue = '#3064e6';
 
 export const sample = { place: 'もり', friend: 'うさぎ', prop: 'ほし', pose: 'wave', effect: 'clear', side: 'left' };
 
@@ -79,8 +80,8 @@ export function paint(canvas, scene, character, page = 0) {
   function star(x, y, size, tint = gold) {
     at(x, y, size, .2, () => path('M0 -50 L15 -17 52 -11 26 15 32 49 0 31 -34 49 -27 12 -53 -13 -16 -18Z', tint));
   }
-  function flower(x, y, size, tint) {
-    at(x, y, size, rand(), () => {
+  function flower(x, y, size, tint, angle = rand()) {
+    at(x, y, size, angle, () => {
       for (let i = 0; i < 6; i++) {
         c.rotate(tau / 6);
         oval(0, 16, 10, 15, tint);
@@ -124,6 +125,7 @@ export function paint(canvas, scene, character, page = 0) {
           path('M0 -54 L48 -14 0 49 -48 -14Z', red);
           path('M0 -54 V-14 H48 L0 49 V-14 H-48Z', gold);
           path('M-14 67 L15 81 V67 L-14 81Z', '#13829c');
+          if (line.includes('ことりを')) at(0, -30, .38, 0, () => bird(true));
           break;
         case 'てがみ':
           path('M-51 -34 H51 V34 H-51Z', cream);
@@ -157,6 +159,7 @@ export function paint(canvas, scene, character, page = 0) {
           break;
         case 'ほし': star(0, 0, 1); break;
         case 'はな': flower(0, 0, 1.6, '#fa6881'); break;
+        case 'あおいはな': flower(0, 0, 1.6, petalBlue); break;
         case 'ぼうし':
           oval(0, -6, 39, 34, gold);
           path('M-36 3 H36', red, 13);
@@ -350,22 +353,39 @@ export function paint(canvas, scene, character, page = 0) {
     oval(468, 92, 18, 11, '#efd49e');
     oval(520, 145, 15, 18, '#efd49e');
   }
-  if (effect === 'bird') at(470, 166, .94, -.13, () => {
+  function bird(perched) {
     path('M-45 0 L-109 -26 L-91 14 L-30 24Z', navy);
     oval(-13, 0, 63, 42, '#2e8aba');
     oval(27, 5, 31, 30, '#ffd568');
     oval(43, -29, 33, 33, '#2e8aba');
     path('M70 -39 L101 -25 L69 -18Z', gold);
     oval(52, -39, 5, 7, ink);
-    oval(-34, -31, 28, 57, navy, -.72);
+    if (perched) oval(-32, 3, 31, 17, navy, -.22);
+    else oval(-34, -31, 28, 57, navy, -.72);
     for (const x of [-11, 7]) path('M' + x + ' 37 v12 h8', ink, 4);
-  });
+  }
+  if (effect === 'bird') at(470, 166, .94, -.13, () => bird(false));
+  if (effect === 'chick') {
+    oval(480, 594, 76, 27, '#a88a73');
+    at(480, 541, .62, 0, () => bird(true));
+  }
   if (effect === 'cloud') cloud(466, 152, 1.36);
   if (effect === 'oak') tree(489, 541, 1.46, '#3c9352');
   if (effect === 'path') path('M478 475 Q650 520 372 720 H648 Q687 523 500 475Z', '#e4b673');
   if (effect === 'stream') {
     path('M0 629 Q260 591 480 637 T960 618 V720 H0Z', '#4eb5ce');
     for (let i = 0; i < 12; i++) oval(rand() * 960, 666 + rand() * 48, 29, 3, '#c0f3fa');
+    if (prop === 'あおいはな') {
+      path('M462 624 Q450 590 480 555', green, 8);
+      oval(441, 594, 26, 10, leaf, .55);
+      const angle = rand();
+      flower(480, 555, 1.9, petalBlue, angle);
+      at(480, 683, 1, 0, () => {
+        c.scale(1, -.48);
+        c.globalAlpha = .7;
+        flower(0, 0, 1.9, petalBlue, angle);
+      });
+    }
   }
   if (effect === 'wind') {
     for (let i = 0; i < 3; i++) at(90 + i * 167, 91 + i * 74, 1, -.08, () => {
@@ -390,7 +410,8 @@ export function paint(canvas, scene, character, page = 0) {
       path('M-47 278 V0 H47 V278Z', '#329cab');
       path('M-66 0 L0 -98 L66 0Z', navy);
       oval(0, 59, 37, 37, cream);
-      path('M0 31 V59 L22 65', ink, 6);
+      // One o'clock. The short hand is 30 degrees clockwise from vertical.
+      path('M0 31 V59 L10 41.68', ink, 5);
     });
   }
   if (effect === 'snow') for (let i = 0; i < 38; i++) oval(rand() * 960, rand() * 600, 9, 9, cream);

@@ -1,7 +1,7 @@
 # Japanese picture books from story events
 
 For [#88](https://github.com/takahirox/sandbox/issues/88), the [reader](ai-picture-book.md)
-now ships a **101,134-byte** statistical model. On the same 64 seeds as
+now ships a **101,352-byte** statistical model. On the same 64 seeds as
 [v3](picture-book-long.md), 64 books finished on the first try. None repeated a
 full training work. Of 2,016 pairs of generated books, none shared even half
 of the shorter book's distinct normalized 12-character passages. V3 had 76
@@ -127,13 +127,17 @@ from a work without memorizing its wording. No v3 teacher rows enter v4.
    dialogue. The decoder samples grammatical particles, reporting verbs
    and transitions, then validates the complete 16–24 pages.
 5. Each move supplies an action, scene and optional object override.
-   [Canvas](../projects/ai-picture-book/art.mjs) adds eleven cues, including
-   wind, moon, stream and bird. Weather and light persist across dialogue.
-   The opening annotation can specify a return location, sky and forbidden
-   cue. For example, `まち/まち/day/clock` rules out entire clock events
-   before following their edges. Houses alone indicate town. Only a
-   `clock:` cue requests a tower. Both resolution pages use the specified
-   location (defaulting to the opening) and, where required, daylight,
+   [Canvas](../projects/ai-picture-book/art.mjs) draws cues including
+   wind, moon, stream and bird. Page annotations `day:` and `night:`
+   change the light from that page onward, including through dialogue.
+   The opening can exclude cues or specific events before sampling continues.
+   For example, `まち/まち/day!clock` excludes clock scenes and
+   `おか!種木待つ,雪木作る` keeps a newly grown or snow-built tree
+   from remembering last year's promise. The chick stays grounded until
+   the kite ride. The blue flower keeps its color through discovery,
+   sniffing and reflection. These constraints cover annotated conflicts
+   and cannot establish general story coherence. Both resolution pages
+   use the specified location (defaulting to the opening) and, where required, daylight,
    night or rain. This lets the child bring flowers back to the snow.
    The worker knows neither the portrait nor the name. The app binds the
    name and draws the same child on every page. The existing five attempts,
@@ -158,7 +162,7 @@ cache=$(mktemp -d)
 python3 scripts/ai-picture-book/corpus.py fetch "$cache"
 python3 scripts/ai-picture-book/train_events.py "$cache"
 shasum -a 256 projects/ai-picture-book/story-v4.bin
-# 7ca0455d3c12880357ee2a51660fa1e645aecc98cc739fa9ce41b493c410daa1
+# affd41a27a7f5bdaef9177b4342c3543a622cb7185fe3788983f840d32290352
 python3 -m unittest discover -s tests -v
 node --test tests/ai-picture-book.test.mjs
 node --test tests/gallery.test.mjs
@@ -197,9 +201,9 @@ compare the learned representation and repetition *between* generated books.
 | Characters per page including punctuation | 15–41 | 14–40 |
 | Pairs sharing ≥50% / ≥80% of 12-grams | 76 / 23 | 0 / 0 |
 | Maximum pair containment | 100% | 43.1% |
-| Shared single pages / distinct pages | 269 / 458 | 314 / 591 |
-| Shared two-page passages / distinct | 251 / 498 | 195 / 828 |
-| Shared four-page passages / distinct | 222 / 541 | 50 / 1,002 |
+| Shared single pages / distinct pages | 269 / 458 | 314 / 590 |
+| Shared two-page passages / distinct | 251 / 498 | 193 / 830 |
+| Shared four-page passages / distinct | 222 / 541 | 49 / 1,003 |
 | Shared six-page passages / distinct | 190 / 557 | 5 / 922 |
 | Classified middle pages / total | 1,009 / 1,009 | 991 / 991 |
 | Distinct middle sequences, all nine roles | 53 | 64 |
@@ -221,13 +225,16 @@ five initial v4 proposals failed, so retaining retries matters. All 145
 clockless villages avoided clock cues and chimes. Both closing pages
 were dry and sunlit in those books and in all 62 snow-country books,
 which returned to ゆきやま. Regression seeds include 10, 58, 214, 367
-and 381.
+and 381. All 287 scenes where the town fell asleep showed night and
+all 231 morning apple scenes showed daylight. Seed 64 now follows a
+sound to a hollow tree. In seed 718 the chick taps its beak and
+flies only after riding the kite.
 
 ### What varies in the middle
 
 The training tokenizer's substring rules confuse はずみます with seeing,
 こまっています with waiting and とけいって with going. They also missed
-643 of 991 v4 middle pages. The previous predicate comparison is withdrawn.
+644 of 991 v4 middle pages. The previous predicate comparison is withdrawn.
 The paired audit now uses [whole-page annotations](../scripts/ai-picture-book/middle-pages.tsv)
 made by reading the generated Japanese from both versions. Exclude the
 first and last two pages, mask the speakers, remove spaces and strip
@@ -247,16 +254,16 @@ agreement. New output can require fresh annotations.
 
 Collapse neighboring repeats. As a sensitivity check, first remove
 speech, observation and description, then collapse. This leaves 609
-v3 and 604 v4 action pages before collapsing and an average of 7.69
-and 7.16 runs per book afterward. No sequence is empty. Count pairs
+v3 and 603 v4 action pages before collapsing and an average of 7.69
+and 7.11 runs per book afterward. No sequence is empty. Count pairs
 within two single-role insertions, deletions or substitutions to see
 how much exact uniqueness depends on small changes. This fixed threshold
 is sensitive to length. V4 still has 56 similar action pairs. Movement
-rose from 119 to 199 pages while direct handling fell from 188 to 101.
+rose from 119 to 199 pages while direct handling fell from 188 to 102.
 The shift includes both the travelers' actions and movement in the scenery.
 
 Inverting the v4 scene vocabulary also gave **64 distinct ordered motif routes**. All 471 adjacent pairs
-occur in training, but only 31 of 343 four-motif runs and none of 215
+occur in training, but only 29 of 343 four-motif runs and none of 215
 six-motif runs do. No generated route appeared intact even as a subsequence
 of consecutive training events.
 
@@ -311,18 +318,18 @@ decode and two frames. Gap is the longest animation-frame interval.
 | v3 2 | 21 | 3.3 | 18.4 | 28.2 | 368.7 | 415.7 | 25 | 17.6 |
 | v3 3 | 23 | 3.5 | 19.3 | 29.2 | 402.9 | 450.7 | 27 | 18.1 |
 | v3 4 | 17 | 3.2 | 15.0 | 23.9 | 302.1 | 349.8 | 21 | 17.8 |
-| v4 1 | 24 | 2.7 | 0.8 | 13.1 | 402.9 | 499.8 | 28 | 65.4 |
-| v4 2 | 17 | 2.6 | 0.7 | 10.4 | 286.4 | 333.2 | 20 | 17.5 |
-| v4 3 | 19 | 2.5 | 0.7 | 9.0 | 319.8 | 366.5 | 22 | 17.3 |
-| v4 4 | 16 | 3.0 | 0.9 | 11.6 | 269.8 | 315.6 | 19 | 17.4 |
+| v4 1 | 24 | 2.8 | 0.7 | 12.7 | 402.8 | 500.0 | 29 | 64.6 |
+| v4 2 | 17 | 2.5 | 0.7 | 9.8 | 287.0 | 333.3 | 20 | 17.6 |
+| v4 3 | 19 | 2.4 | 0.7 | 9.2 | 319.3 | 366.4 | 22 | 17.3 |
+| v4 4 | 16 | 2.4 | 0.8 | 9.1 | 270.1 | 317.1 | 19 | 17.3 |
 
-Model bytes fell from 492,112 to 101,134 uncompressed. A separate idle
+Model bytes fell from 492,112 to 101,352 uncompressed. A separate idle
 document loaded each model with GC before and after. CDP used JS heap
 and backing-store deltas were +92,632 and +2,145,499 bytes for v3 and
-+419,224 and +11 for v4. This includes any retained response buffer and
++429,236 and +11 for v4. This includes any retained response buffer and
 object overhead. It approximates model cost outside the worker. The
 decoder's numeric estimate alone omits strings and objects. In the actual
-app first-book main JS heap deltas were +1,859,188 and +2,636,750 bytes
+app first-book main JS heap deltas were +1,859,188 and +2,649,478 bytes
 with precise memory reporting. GC makes repeat deltas noisy. JPEGs totaled
 2.00–2.84 MB and 1.99–3.01 MB per book respectively. Neither measurement
 captures process peak or native surfaces. More pages still cost more

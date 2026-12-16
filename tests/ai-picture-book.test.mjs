@@ -63,6 +63,45 @@ test('all v4 goals can finish and repeated goals have distinct event paths', asy
   assert.ok(retries < 10);
 });
 
+test('the old friend predates the search and the chick needs the kite before it can fly', async () => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  for (const seed of [64, 302]) {
+    const { title, pages } = generateBook(model, [], stream(seed));
+    assert.equal(title, 'はるのやくそく');
+    assert.match(pages[1].line, /きょねんの　ともだち/);
+    assert.doesNotMatch(pages.map(p => p.line).join(''), /たねの　うえに　つち|にょき|まっしろな　きが　できました/);
+    assert.equal(pages.at(-3).effect, 'oak');
+    assert.match(pages.at(-1).line, /きも　おぼえて/);
+  }
+  for (const seed of [77, 718, 997]) {
+    const { title, pages } = generateBook(model, [], stream(seed));
+    assert.equal(title, 'やまへのみち');
+    assert.match(pages[1].line, /はねが　まだ　ちいさい/);
+    assert.ok(pages.slice(0, 2).every(p => p.effect === 'chick'));
+    assert.ok(pages.slice(0, -2).every(p => p.effect !== 'bird' && !/とりの　とぶ|ちゃくち|はねを　かすよ/.test(p.line)));
+    assert.equal(pages.at(-2).prop, 'たこ');
+    assert.equal(pages.at(-1).effect, 'bird');
+    assert.match(pages.at(-1).line, /じぶんの　はねで　とべました/);
+  }
+});
+
+test('the sky changes on the lights-out and morning pages and persists afterward', async () => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  for (const seed of [8, 9, 47]) {
+    const { pages } = generateBook(model, [], stream(seed));
+    const i = pages.findIndex(p => p.line.includes('まちが　ねしずまると'));
+    assert.ok(i > 0 && !pages[i - 1].night);
+    assert.ok(pages[i].night && pages[i + 1].night);
+    assert.equal(pages[i + 1].effect, 'sleep');
+  }
+  for (const seed of [9, 130]) {
+    const { pages } = generateBook(model, [], stream(seed));
+    const i = pages.findIndex(p => p.line.includes('ある　あさ　りんご'));
+    assert.ok(i > 0 && pages[i - 1].night);
+    assert.ok(pages.slice(i).every(p => !p.night));
+  }
+});
+
 test('the village can tell time without a clock, even on a route that used to chime', async () => {
   const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
   for (const seed of [10, 58, 367, 381]) {
@@ -715,6 +754,56 @@ test('denied camera, bad file and canceled decode allow local recovery', async t
   assert.ok(await page.evaluate(() => window.released));
   await prepare(page);
   assert.ok(await page.isEnabled('#make'));
+});
+
+test('the tower reads one and the blue flower stays visible in and above the water', async t => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  const clocks = [11, 24, 46].map(seed => {
+    const clock = generateBook(model, [], stream(seed)).pages.find(p => p.line.includes('いちじを'));
+    assert.equal(clock.effect, 'clock');
+    return clock;
+  });
+  const flowers = [24, 945, 3399].map(seed => {
+    const { title, pages } = generateBook(model, [], stream(seed));
+    assert.equal(title, 'あおいかおり');
+    assert.ok(pages.every(p => !/ももいろ|すきとおった　はな/.test(p.line)));
+    assert.ok(pages.slice(-3).every(p => p.prop === 'あおいはな'));
+    assert.equal(pages.at(-1).effect, 'stream');
+    return pages.slice(-3);
+  });
+  const { page } = await open(t);
+  const result = await page.evaluate(async ({ clocks, flowers }) => {
+    const { paint } = await import('./art.mjs');
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    // The dial center is (481, 221). Check the hands along the 12 and 1
+    // o'clock radii, their relative lengths, and the formerly wrong quadrant.
+    function ink(x, y) {
+      const [r, g, b] = ctx.getImageData(x, y, 1, 1).data;
+      return Math.max(r, g, b) < 110;
+    }
+    function bluePixels(y, height) {
+      const pixels = ctx.getImageData(416, y, 128, height).data;
+      let count = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        const [r, g, b] = pixels.subarray(i, i + 3);
+        if (b > 185 && b > g + 65 && b > r + 100) count++;
+      }
+      return count;
+    }
+    return {
+      one: clocks.every(scene => {
+        paint(canvas, scene);
+        return ink(481, 199) && ink(488, 208) && !ink(492, 201) && !ink(496, 225);
+      }),
+      blue: flowers.every(pages => pages.every((scene, i) => {
+        paint(canvas, scene);
+        return i < 2 ? bluePixels(185, 340) > 3000
+          : bluePixels(490, 132) > 3000 && bluePixels(645, 75) > 1200;
+      })),
+    };
+  }, { clocks, flowers });
+  assert.deepEqual(result, { one: true, blue: true });
 });
 
 test('all scene cues render distinctly on a fixed stage and fit the saved JPEG limit', async t => {
