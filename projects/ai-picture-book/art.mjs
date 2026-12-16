@@ -1,6 +1,7 @@
 // Original cut-paper shapes. Coordinates are in a 960 × 720 spread half.
 const ink = '#422f32', cream = '#fff3cf', red = '#e74a31', gold = '#ffbb29';
 const green = '#216952', leaf = '#6cad58', navy = '#254758';
+const petalBlue = '#3064e6';
 
 export const sample = { place: 'もり', friend: 'うさぎ', prop: 'ほし', pose: 'wave', effect: 'clear', side: 'left' };
 
@@ -76,11 +77,11 @@ export function paint(canvas, scene, character, page = 0) {
       oval(57, -12, 42, 28, tint);
     });
   }
-  function star(x, y, size, tint = gold) {
-    at(x, y, size, .2, () => path('M0 -50 L15 -17 52 -11 26 15 32 49 0 31 -34 49 -27 12 -53 -13 -16 -18Z', tint));
+  function star(x, y, size, tint = gold, angle = .2) {
+    at(x, y, size, angle, () => path('M0 -50 L15 -17 52 -11 26 15 32 49 0 31 -34 49 -27 12 -53 -13 -16 -18Z', tint));
   }
-  function flower(x, y, size, tint) {
-    at(x, y, size, rand(), () => {
+  function flower(x, y, size, tint, angle = rand()) {
+    at(x, y, size, angle, () => {
       for (let i = 0; i < 6; i++) {
         c.rotate(tau / 6);
         oval(0, 16, 10, 15, tint);
@@ -124,6 +125,7 @@ export function paint(canvas, scene, character, page = 0) {
           path('M0 -54 L48 -14 0 49 -48 -14Z', red);
           path('M0 -54 V-14 H48 L0 49 V-14 H-48Z', gold);
           path('M-14 67 L15 81 V67 L-14 81Z', '#13829c');
+          if (line.includes('ことりを')) at(0, -30, .38, 0, () => bird(true));
           break;
         case 'てがみ':
           path('M-51 -34 H51 V34 H-51Z', cream);
@@ -157,6 +159,7 @@ export function paint(canvas, scene, character, page = 0) {
           break;
         case 'ほし': star(0, 0, 1); break;
         case 'はな': flower(0, 0, 1.6, '#fa6881'); break;
+        case 'あおいはな': flower(0, 0, 1.6, petalBlue); break;
         case 'ぼうし':
           oval(0, -6, 39, 34, gold);
           path('M-36 3 H36', red, 13);
@@ -176,17 +179,31 @@ export function paint(canvas, scene, character, page = 0) {
       }
     });
   }
-  function tree(x, y, size, tint, fruit = false) {
+  function tree(x, y, size, tint, kind) {
     at(x, y, size, 0, () => {
+      if (kind === 'treeShadow') {
+        path('M-13 0 L-6 -185 H6 L13 0Z M0 -86 L-79 -155 L0 -110 L79 -155Z', tint);
+        c.translate(0, -96);
+        c.scale(1, .73);
+      }
       oval(0, -205, 109, 150, tint);
       oval(-71, -173, 62, 89, tint);
       oval(70, -168, 71, 85, tint);
-      path('M-9 0 L-4 -245 8 0Z', '#79533e');
-      path('M0 -94 L-68 -161 M0 -140 L58 -202', '#79533e', 7);
-      for (let i = 0; i < 24; i++) {
-        oval(rand() * 160 - 80, -285 + rand() * 165, 5, 12, '#ecf89255', rand() * 2 - 1);
+      if (kind === 'treeShadow') return;
+      const silver = kind === 'silverOak';
+      const bark = silver ? '#637589' : '#79533e';
+      if (kind === 'fruitPair') {
+        path('M0 0 V-136 M-81 -269 Q-69 -178 0 -136 Q69 -178 81 -269', bark, 13);
+      } else {
+        path('M-9 0 L-4 -245 8 0Z', bark);
+        path('M0 -94 L-68 -161 M0 -140 L58 -202', bark, 7);
       }
-      if (fruit) for (const [u, v] of [[-68,-197],[12,-290],[69,-165],[-18,-145]]) item(u, v, .5);
+      for (let i = 0; i < 24; i++) {
+        oval(rand() * 160 - 80, -285 + rand() * 165, 5, 12, silver ? '#ffffffbb' : '#ecf89255', rand() * 2 - 1);
+      }
+      if (silver) for (const [u, v] of [[-54,-243],[24,-296],[80,-156]]) star(u, v, .31, 'white');
+      if (kind === 'fruitPair') for (const x of [-32, 32]) item(x, -236, .56, 'りんご');
+      if (kind === 'tree') for (const [u, v] of [[-68,-197],[12,-290],[69,-165],[-18,-145]]) item(u, v, .5);
     });
   }
 
@@ -196,6 +213,22 @@ export function paint(canvas, scene, character, page = 0) {
       oval(0, 0, 35, 21, color);
       oval(-8, 0, 5, 20, cream);
       oval(17, -4, 4, 5, ink);
+    });
+  }
+
+  function carp(x, y, size, angle, kite) {
+    at(x, y, size, angle, () => {
+      const body = kite ? '#1761ad' : '#dc4221';
+      const fin = kite ? '#21acbd' : '#ff9439';
+      path('M-37 0 L-88 -37 Q-76 0 -88 37Z M-33 -20 Q-20 -54 18 -27Z', fin);
+      oval(0, 0, 59, 33, body);
+      for (const dx of [-34, -14, 6]) {
+        path(`M${dx} -19 q15 9 0 18 q15 9 0 18`, cream, 4);
+      }
+      oval(-4, 21, 19, 8, fin, -.43);
+      oval(35, -7, 12, 12, cream);
+      oval(38, -7, 7, 7, ink);
+      path('M43 10 Q48 16 55 11', cream, 3);
     });
   }
 
@@ -220,8 +253,8 @@ export function paint(canvas, scene, character, page = 0) {
   const library = place === 'としょかん', bakery = place === 'ぱんや', station = place === 'えき';
   const indoors = library || bakery;
   const sea = place === 'うみべ', snow = place === 'ゆきやま', sky = place === 'くものうえ';
-  const rain = effect === 'rain', dusk = effect === 'sunset';
-  const night = moon || (!deep && !indoors && (effect === 'stars' || (sky && effect === 'sleep')));
+  const rain = scene.raining || effect === 'rain', dusk = effect === 'sunset';
+  const night = scene.night || moon || effect === 'moon' || (!deep && !indoors && (effect === 'stars' || (sky && effect === 'sleep')));
   const bg = c.createLinearGradient(0, 0, 0, 550);
   bg.addColorStop(0, night ? '#171742' : deep ? '#54d2cc' : dusk ? '#ed867b' : rain ? '#748ea6' : '#6bcfd7');
   bg.addColorStop(1, night ? '#565991' : deep ? '#09527c' : dusk ? '#ffe199' : '#fff4c2');
@@ -341,7 +374,113 @@ export function paint(canvas, scene, character, page = 0) {
   const airborne = pose === 'fly' || pose === 'jump';
   const feet = pose === 'fly' ? (close ? 520 : 452) : airborne ? 535 : 610;
   for (const x of [heroX, palX]) oval(x, 611, airborne ? 73 : 111, 17, '#573c472a');
-  if (effect === 'tree') tree(489, 541, 1.46, '#3c9352', true);
+  // The event can outlast a change of scenery, e.g. moonlight over a town.
+  if (scene.night && effect !== 'stars') {
+    for (let i = 0; i < 20; i++) star(rand() * 960, rand() * 190, .12, cream);
+  }
+  if (effect === 'moon') {
+    oval(492, 112, 80, 80, '#fff2b2');
+    oval(468, 92, 18, 11, '#efd49e');
+    oval(520, 145, 15, 18, '#efd49e');
+  }
+  function bird(perched) {
+    const white = effect === 'whiteBird';
+    const feathers = white ? 'white' : '#2e8aba', wing = white ? '#d2dfee' : navy;
+    path('M-45 0 L-109 -26 L-91 14 L-30 24Z', wing);
+    if (white) {
+      // Outline white feathers against clouds.
+      oval(-13, 0, 67, 46, '#7792a5');
+      oval(27, 5, 35, 34, '#7792a5');
+      oval(43, -29, 37, 37, '#7792a5');
+    }
+    oval(-13, 0, 63, 42, feathers);
+    oval(27, 5, 31, 30, white ? '#f4f8ff' : '#ffd568');
+    oval(43, -29, 33, 33, feathers);
+    path('M70 -39 L101 -25 L69 -18Z', gold);
+    oval(52, -39, 5, 7, ink);
+    if (perched) oval(-32, 3, 31, 17, wing, -.22);
+    else oval(-34, -31, 28, 57, wing, -.72);
+    for (const x of [-11, 7]) path('M' + x + ' 37 v12 h8', ink, 4);
+  }
+  if (effect === 'bird' || effect === 'whiteBird') at(470, 166, .94, -.13, () => bird(false));
+  if (effect === 'chick') {
+    oval(480, 594, 76, 27, '#a88a73');
+    at(480, 541, .62, 0, () => bird(true));
+  }
+  if (effect === 'cloud') cloud(466, 152, 1.36);
+  if (['oak', 'silverOak', 'snowOak', 'fruitPair', 'tree'].includes(effect)) {
+    const tint = effect === 'silverOak' ? '#b9c9da' : effect === 'snowOak' ? '#fffdfa' : '#3c9352';
+    tree(489, 541, 1.46, tint, effect);
+  }
+  if (effect === 'path') path('M478 475 Q650 520 372 720 H648 Q687 523 500 475Z', '#e4b673');
+  if (effect === 'stream') {
+    path('M0 629 Q260 591 480 637 T960 618 V720 H0Z', '#4eb5ce');
+    for (let i = 0; i < 12; i++) oval(rand() * 960, 666 + rand() * 48, 29, 3, '#c0f3fa');
+    if (prop === 'あおいはな') {
+      path('M462 624 Q450 590 480 555', green, 8);
+      oval(441, 594, 26, 10, leaf, .55);
+      const angle = rand();
+      flower(480, 555, 1.9, petalBlue, angle);
+      at(480, 683, 1, 0, () => {
+        c.scale(1, -.48);
+        c.globalAlpha = .7;
+        flower(0, 0, 1.9, petalBlue, angle);
+      });
+    }
+  }
+  if (effect === 'wind') {
+    for (let i = 0; i < 3; i++) at(90 + i * 167, 91 + i * 74, 1, -.08, () => {
+      path('M0 0 Q160 48 327 0 C409 -24 298 -98 298 -31', cream, 8);
+      oval(190, -16, 26, 9, leaf, -.47);
+      oval(68, 42, 20, 7, green, .39);
+    });
+  }
+  if (effect === 'shine') {
+    path('M457 0 L179 554 H788 L510 0Z', '#fff7af99');
+    for (let i = 0; i < 14; i++) star(342 + rand() * 276, 52 + rand() * 302, .2 + rand() * .3, cream);
+  }
+  if (effect === 'wave') {
+    for (let x = 0; x < 1020; x += 120) {
+      oval(x, 392, 84, 48, cream);
+      oval(x, 408, 85, 54, '#379fca');
+    }
+  }
+  // Houses are part of the town background. Only explicit clock events get a tower.
+  const nightClock = ['darkClock', 'starClock', 'starClockLater'].includes(effect);
+  if (effect === 'clock' || nightClock) {
+    at(481, nightClock ? 190 : 171, nightClock ? 1.8 : .85, 0, () => {
+      const base = nightClock ? 190 : 278;
+      path(`M-47 ${base} V0 H47 V${base}Z`, '#329cab');
+      path('M-66 0 L0 -98 L66 0Z', navy);
+      oval(0, 59, 37, 37, cream);
+      if (!nightClock) {
+        // One o'clock. The short hand is 30 degrees clockwise from vertical.
+        path('M0 31 V59 L10 41.68', ink, 5);
+        return;
+      }
+      // The blue hands disappear against the night sky until the stars arrive.
+      path('M-19 190 V149 A19 19 0 0 1 19 149 V190Z', navy);
+      oval(10, 165, 3, 3, gold);
+      oval(0, 59, 34, 34, '#393b6d');
+      for (let i = 0; i < 12; i++) {
+        at(0, 59, 1, i * tau / 12, () => oval(0, -31, 1, 1, cream));
+      }
+      if (effect === 'darkClock') return;
+      // Five minutes pass between the two views of the lit tower.
+      const minutes = effect === 'starClock' ? 10 : 15;
+      function hand(length, angle) {
+        at(0, 59, 1, angle, () => {
+          path(`M0 0 V${-length}`, cream, 2.5);
+          oval(0, -length, 10, 10, '#ffbb2944');
+          star(0, -length, .15, gold, -angle);
+        });
+      }
+      hand(18, (10 + minutes / 60) * tau / 12);
+      hand(24, minutes * tau / 60);
+      oval(0, 59, 2.5, 2.5, gold);
+    });
+  }
+  if (effect === 'snow') for (let i = 0; i < 38; i++) oval(rand() * 960, rand() * 600, 9, 9, cream);
 
   if (sky && line.includes('まど')) {
     oval(478, 136, 97, 97, cream);
@@ -380,8 +519,17 @@ export function paint(canvas, scene, character, page = 0) {
       oval(0, 0, 68, 62, fur);
     });
   }
-  if (/ありの|さいごの　あり/.test(line)) {
-    for (let i = 0; i < 10; i++) at(175 + i * 69, 654 + 17 * Math.sin(i), .9, 0, () => {
+  if (effect === 'ants' || effect === 'antBridge') {
+    const crossing = effect === 'antBridge';
+    path('M470 481 Q435 590 363 720 H617 Q507 566 506 481Z', '#4eb5ce');
+    path('M466 550 h30 M441 605 h54 M478 707 h67', '#c0f3fa', 6);
+    if (crossing) {
+      path('M309 679 H659 M577 679 l52 21', '#97532c', 24);
+      path('M311 672 H651', '#dd934b', 6);
+      oval(654, 696, 24, 11, green, -.3);
+    }
+    const start = crossing ? (pose === 'give' ? 338 : 515) : 188;
+    for (let i = 0; i < 3; i++) at(start + i * 78, 650, 1.45, 0, () => {
       for (const x of [-9, 0, 9]) path(`M${x} 0 l-5 11`, ink, 3);
       oval(-10, 0, 10, 7, ink);
       oval(0, 0, 6, 5, ink);
@@ -394,6 +542,13 @@ export function paint(canvas, scene, character, page = 0) {
     for (let i = 0; i < 9; i++) at(486 + Math.sin(i) * 30, 683 - i * 26, 1 - i * .06, .25 * Math.cos(i), () => {
       oval(0, 0, 12, 10, '#986040');
       for (const x of [-11, 0, 11]) oval(x, -12, 4, 5, '#986040');
+    });
+  }
+  if (effect === 'treeShadow') {
+    // Project the same crown and trunk seen on the following page onto the ground.
+    at(480, 477, 1, 0, () => {
+      c.scale(1, -.6);
+      tree(0, 0, 1, '#443951', effect);
     });
   }
   if (effect === 'shadow') {
@@ -515,6 +670,17 @@ export function paint(canvas, scene, character, page = 0) {
         });
       }
       oval(0, 16, 5, 3.5, shadow);
+      if (scene.glasses || effect === 'glasses') {
+        path(`M${-spacing + 23} 0 Q0 -8 ${spacing - 23} 0`, navy, 5);
+        for (const d of [-1, 1]) at(d * spacing, 0, 1, 0, () => {
+          path(`M${d * 23} -4 L${d * (w - spacing)} -10`, navy, 5);
+          oval(0, 0, 24, 22, '#98eaff38');
+          c.strokeStyle = navy;
+          c.lineWidth = 5;
+          c.stroke();
+          path('M-16 -6 L-10 -13', 'white', 3);
+        });
+      }
       at(0, mouth, 1, 0, () => {
         c.scale(features.smile / 17, 1);
         if (surprised) oval(0, 4, 9, 11, ink);
@@ -590,16 +756,59 @@ export function paint(canvas, scene, character, page = 0) {
       item(480 + d * 15, 552, .41, 'りんご');
     }
   }
-  if (effect === 'seed') {
-    oval(486, 572, 53, 14, '#ab6338');
-    path('M487 568 V502', green, 9);
-    for (const d of [-1, 1]) oval(487 + d * 25, 503, 17, 34, green, d);
+  function seedGrain(x, y, angle) {
+    oval(x, y, 16, 25, '#96582c', angle);
+    oval(x - 4, y - 4, 5, 12, '#f6c586', angle);
+  }
+  if (effect === 'seedStar') {
+    // The previous page cut the apple across its middle.
+    at(480, 508, 1, 0, () => {
+      oval(0, 0, 109, 105, red);
+      oval(0, 0, 100, 96, cream);
+      star(0, 0, 1.55, '#edbd77', 0);
+      for (let i = 0; i < 5; i++) {
+        seedGrain(0, -46, 0);
+        c.rotate(tau / 5);
+      }
+    });
+  } else if (effect === 'hangingSeed') {
+    path('M480 541 V414', ink, 4);
+    for (let i = -5; i <= 5; i++) at(480, 439, 1, i * .29, () => {
+      path('M0 0 V-62', 'white', 4);
+      oval(0, -62, 5, 14, cream);
+    });
+    seedGrain(480, 546, 0);
+  } else if (effect === 'leafSeed') {
+    path('M390 506 Q474 451 570 530 Q490 645 390 506', green);
+    path('M390 506 Q463 571 570 530 Q491 647 390 506', leaf);
+    seedGrain(480, 529, .6);
+  } else if (effect === 'singleSeed' || scene.seedCount === 1) {
+    seedGrain(480, 546, .6);
+  } else if (scene.seedCount === 5) {
+    for (const x of [396, 438, 480, 522, 564]) seedGrain(x, 546, .6);
+  } else if (effect === 'seed') {
+    for (const x of [445, 486, 527]) {
+      oval(x, 546, 19, 28, '#96582c', .6);
+      oval(x - 4, 542, 6, 14, '#f6c586', .6);
+    }
+  } else if (effect === 'sprout') {
+    oval(486, 572, 65, 16, '#ab6338');
+    path('M487 568 Q456 518 487 491', green, 10);
+    oval(505, 478, 17, 33, leaf, .85);
+    oval(458, 505, 15, 29, green, -.98);
   }
   // Leave the expression visible even on close-up flights.
   const headX = heroX + 265 * scale * Math.sin(angle);
   const headY = feet - 265 * scale * Math.cos(angle);
   const clear = (x, y, radius) => Math.hypot(x - headX, y - headY) > 91 * scale + radius;
-  if (effect === 'item') {
+  if (snow && prop === 'はな') {
+    // The children lay the petals out on the snow.
+    for (let i = 0; i < 9; i++) {
+      const x = 296 + 46 * i, y = 666 - 22 * Math.sin(i * .8);
+      oval(x, y + 5, 24, 12, '#e0d9de');
+      oval(x, y, 23, 12, ['#fa7393', gold, '#ab80ce'][i % 3], Math.cos(i) * .55);
+    }
+  } else if (effect === 'item') {
     const y = pose === 'give' ? 450 : airborne ? 355 : 261;
     item(480, clear(480, y, 80) ? y : 450, 1.24);
   }
@@ -620,7 +829,26 @@ export function paint(canvas, scene, character, page = 0) {
     const x = 91 + i * 128, y = 70 + rand() * 67;
     if (clear(x, y, 42)) item(x, y, .85, 'ぱん');
   }
-  if (sea && (effect === 'fish' || /すなを|ほりすすみ|まがりかど/.test(line))) {
+  if (['pondCarp', 'carpKite', 'carpLeap'].includes(effect)) {
+    oval(480, 645, 195, 58, '#4eb5ce');
+    for (const x of [355, 578]) oval(x, 663, 38, 4, '#c0f3fa');
+    if (effect !== 'pondCarp') {
+      const raised = pose === 'wave';
+      const handX = heroX + (flip ? -1 : 1) * (raised ? 147 : 109) * scale;
+      const handY = feet - (raised ? 222 : 153) * scale;
+      path(`M493 117 Q490 274 ${handX} ${handY}`, ink, 4);
+      path('M396 130 Q355 134 335 108 T270 94', gold, 9);
+      path('M397 136 Q357 155 323 130 T283 121', red, 7);
+      carp(493, 117, 1.43, -.2, true);
+    }
+    const leap = effect === 'carpLeap';
+    const splash = leap || (effect === 'pondCarp' && pose === 'wave');
+    if (splash) {
+      path('M433 635 Q424 591 400 592 M524 635 Q531 584 555 582', '#baf8ff', 9);
+      for (let i = 0; i < (leap ? 9 : 2); i++) oval(451 + 23 * (i % 3), 615 - i * 32, 6, 12, '#4eb5ce');
+    }
+    carp(485, leap ? 241 : splash ? 532 : 638, 1.13, splash ? -.77 : -.1, false);
+  } else if (sea && (effect === 'fish' || /すなを|ほりすすみ|まがりかど/.test(line))) {
     const channel = /みぞ|みちが|まがりかど|ぬけました|あとから|かえれました/.test(line);
     if (channel) path('M483 640 Q548 557 473 465', '#35b3ba', line.includes('せまい') ? 35 : 82);
     oval(480, 637, 139, 46, '#35b3ba');

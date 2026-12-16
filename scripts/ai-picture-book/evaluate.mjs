@@ -72,6 +72,25 @@ try {
       return s;
     };
   });
+  if (process.argv.includes('--heap')) {
+    // Worker isolates don't expose performance.memory. Measure retained
+    // model allocations separately in a fresh, otherwise idle document.
+    const probe = await browser.newPage();
+    await probe.goto(server.origin + '/sandbox/projects/ai-picture-book/model.mjs');
+    const cdp = await probe.context().newCDPSession(probe);
+    async function heap() {
+      await cdp.send('HeapProfiler.collectGarbage');
+      return cdp.send('Runtime.getHeapUsage');
+    }
+    await probe.evaluate(async () => { window.module = await import('./model.mjs'); });
+    const before = await heap();
+    await probe.evaluate(async () => {
+      const bytes = await (await fetch(window.module.modelURL)).arrayBuffer();
+      window.loaded = window.module.loadModel(bytes);
+    });
+    console.log('Retained', before, await heap());
+    await probe.close();
+  }
   let seed;
   // Fix only the random stream, including for timing runs.
   await page.context().route('**/worker.mjs', async route => {
@@ -127,7 +146,7 @@ try {
         }
         return sheet.toDataURL('image/jpeg', .88).split(',')[1];
       }, stats.model.pages.length);
-      await writeFile('docs/picture-book-long-' + seed + '.jpg', Buffer.from(jpg, 'base64'));
+      await writeFile('docs/picture-book-v4-' + seed + '.jpg', Buffer.from(jpg, 'base64'));
     }
   }
 } finally {
