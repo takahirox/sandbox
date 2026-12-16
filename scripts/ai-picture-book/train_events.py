@@ -132,9 +132,12 @@ def lexicon(counts, train_ids):
         source, pair, title, settings, text = line.split(' ', 4)
         if source not in train_ids or len(text.split('/')) != 5 or 'H' not in text.split('/')[0]:
             raise ValueError('unverified source or invalid goal ' + source)
-        place, *rules = settings.split('/')
-        if len(rules) > 3:
+        scene, _, excluded = settings.partition('!')
+        place, *rules = scene.split('/')
+        if len(rules) > 2:
             raise ValueError('invalid scene requirements ' + source)
+        if excluded:
+            rules = [rules[0] if rules else place, rules[1] if len(rules) > 1 else None, excluded.split(',')]
         goals.append([pair, title, place, text.split('/'), *rules])
     for line in lines('events.txt'):
         key, text = line.split(' ', 1)

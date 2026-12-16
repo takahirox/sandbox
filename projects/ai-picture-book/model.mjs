@@ -30,9 +30,12 @@ export function loadModel(buffer) {
   }
   const { counts, goals, edges } = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(buffer, 4)));
   if (!Array.isArray(goals) || !Array.isArray(edges) || goals.length > 128 || edges.length > 512) throw Error('Invalid lexicon');
-  for (const [, , place, , ending = place, sky, forbidden] of goals) {
-    if (!places.includes(ending) || ![undefined, 'day', 'night', 'rain'].includes(sky)
-        || (forbidden && !effects.includes(forbidden))) throw Error('Invalid scene requirements');
+  const eventKeys = new Set(edges.map(([a, b, act]) => a + b + act));
+  for (const [, , place, , ending = place, sky, excluded = []] of goals) {
+    if (!places.includes(ending) || ![undefined, null, 'day', 'night', 'rain'].includes(sky)
+        || !Array.isArray(excluded) || excluded.some(k => !effects.includes(k) && !eventKeys.has(k))) {
+      throw Error('Invalid scene requirements');
+    }
   }
   const totals = {};
   let numericBytes = 0;
@@ -61,7 +64,7 @@ export function loadModel(buffer) {
       return ((1 + (counts.start[a] || 0)) * (1 + (counts.end[b] || 0))) ** .22;
     });
     const [[start, end], title, place, [first, second, reminder, answer, last],
-      ending = place, sky, forbidden] = goals[titleId];
+      ending = place, sky, excluded = []] = goals[titleId];
     const friend = draw(random, friends, () => 1);
     const length = Number(draw(random, Object.keys(counts.length), k => counts.length[k]));
     if (!Number.isInteger(length) || length < 6 || length > 10) return null;
@@ -93,7 +96,8 @@ export function loadModel(buffer) {
         options.splice(options.indexOf(edge), 1);
         const [, b, act, lines] = edge;
         // Reject the whole event, including its text, before following it.
-        if (forbidden && lines.some(line => line.startsWith(forbidden + ':'))) continue;
+        if (excluded.includes(a + b + act)) continue;
+        if (excluded.length && lines.some(line => excluded.includes(line.split(':').at(-2)))) continue;
         visited.add(b);
         path.push(edge);
         if (extend(a, b, act, pages + edge[3].length)) return true;
@@ -107,12 +111,15 @@ export function loadModel(buffer) {
     const choose = row => draw(random, Object.keys(row), k => row[k]);
     const fields = [{ words: ['!' + title, '@' + place, '+' + friend], ms: performance.now() - started }];
     function add(raw, motif, pose, location, prefix = '') {
-      const [tag, body] = raw.includes(':') ? raw.split(':') : [motif, raw];
+      const parts = raw.split(':');
+      const body = parts.pop();
+      const light = ['day', 'night'].includes(parts[0]) ? parts.shift() : undefined;
+      const tag = parts.pop() || motif;
       const cue = cues[tag] || tag;
       const text = (prefix + body).replaceAll('H', '$H').replaceAll('F', '$F');
       const pause = text.endsWith('…');
       const side = ['left', 'right', 'close'][Math.floor(random() * 3)];
-      fields.push({ words: [...(pause ? text.slice(0, -1) : text).split(' '), pause ? '…' : '。', pose + ':' + cue,
+      fields.push({ light, words: [...(pause ? text.slice(0, -1) : text).split(' '), pause ? '…' : '。', pose + ':' + cue,
         location ? '@' + location : '=', side] });
     }
     add(first, start, 'wave', place);
@@ -140,11 +147,19 @@ export function loadModel(buffer) {
     add(last, end, 'wave', ending);
     const book = parse(fields, titleId);
     if (!book) return null;
-    // Keep the weather and light through intervening close-ups and dialogue.
+    // Carry the same subject through discovery, payoff and coda.
+    const chick = book.pages[0].effect === 'chick';
+    const blueFlower = book.pages.at(-2).prop === 'あおいはな';
     let night = false, raining = false;
     for (const [i, page] of book.pages.entries()) {
-      if (/あさに|あくるあさ|あさだよ|おひさま|ひるま/.test(page.line)) night = false;
-      if (['stars', 'moon'].includes(page.effect) || /くらくて|よるに|ゆうひ/.test(page.line)) night = true;
+      if (chick && page.effect === 'bird' && i < book.pages.length - 2) page.effect = 'chick';
+      if (blueFlower && (page.prop === 'はな' || (i === book.pages.length - 1 && page.effect === 'stream'))) {
+        page.prop = 'あおいはな';
+      }
+      // Explicit transitions persist across close-ups and dialogue.
+      const light = fields[i + 1].light;
+      if (light) night = light === 'night';
+      else if (['stars', 'moon'].includes(page.effect)) night = true;
       if (page.effect === 'rain') raining = true;
       if (['shine', 'moon', 'stars', 'snow', 'cloud'].includes(page.effect) || /さいごの　ひとつぶ/.test(page.line)) raining = false;
       // A return home can change both the time and weather on the final spread.
@@ -171,8 +186,8 @@ export function generateBook(model, recent, random = Math.random) {
 
 export const places = 'もり うみべ おか はなばたけ ゆきやま くものうえ うみのそこ えき おしろ つき まち としょかん ぱんや'.split(' ');
 const friends = ['うさぎ', 'くま', 'ねこ', 'きつね', 'ぱんだ', 'たぬき'];
-export const props = 'おうかん かい かがみ すず たいこ たこ てがみ はな ぱん ふうせん ふで ふね ほし ほん ぼうし りんご'.split(' ');
-export const effects = 'bird cloud moon oak path shine snow stream clock wave wind bubbles buns clear door fish halves meal notes rain rainbow seed shadow sleep snowman stars sunset tracks train tree'.split(' ');
+export const props = 'あおいはな おうかん かい かがみ すず たいこ たこ てがみ はな ぱん ふうせん ふで ふね ほし ほん ぼうし りんご'.split(' ');
+export const effects = 'bird chick cloud moon oak path shine snow stream clock wave wind bubbles buns clear door fish halves meal notes rain rainbow seed shadow sleep snowman stars sunset tracks train tree'.split(' ');
 
 // References are literal. The worker never sees the name or image.
 export function parse(fields, titleId) {
