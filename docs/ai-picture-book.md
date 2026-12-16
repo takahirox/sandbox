@@ -52,19 +52,20 @@ Both local utterances emitted start and end events and the reader displayed
 **おしまい** on page two. This checks the browser integration without rating
 voice quality or testing a physical phone.
 
-## Current model for [#92](https://github.com/takahirox/sandbox/issues/92)
+## Current model for [#94](https://github.com/takahirox/sandbox/issues/94)
 
 A local Transformer writes a complete Japanese narrative token by token
-before choosing page breaks. It learned from Aozora Bunko and synthetic
-stories, then from original teacher examples. See [training, rights,
-timings and three illustrated books](picture-book-v6.md). The model can
-retell training stories closely, mix details or misread words. Preview
-the pages before reading aloud. Earlier versions include the
+before choosing page breaks. It learned from 68,137 filtered Japanese
+stories from SimpleStories-JA. See [training, rights, complete examples
+and evaluation](picture-book-v7.md). The model can still mix up characters,
+repeat actions, misread words or end a story abruptly. Preview the pages
+before reading aloud. Earlier versions include the [v6 Transformer](picture-book-v6.md),
 [v5 GRU](picture-book-v5.md) and [v4 event model](picture-book-v4.md).
 
-The worker checks the digest of `story-v6.bin` and makes up to five
-attempts. The main thread inserts the name literally and draws and encodes
-one page at a time. A job can be canceled during inference or between
+The worker checks the digest of `story-v7.bin` and tries up to eight
+proposals. It checks dialogue roles, action order and verb forms before
+ranking the surviving books. The main thread inserts the name literally,
+then draws and encodes one page at a time. A job can be canceled during inference or between
 images. The 15-second deadline, failure recovery and storage format remain
 unchanged. No books, name or pictures go to a server.
 

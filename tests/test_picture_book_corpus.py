@@ -14,6 +14,7 @@ from corpus import body, check, edition, key, manifest, split
 from train_events import fit, tokenize
 from train_prose import encode
 import stories
+import library
 sys.path.pop(0)
 
 
@@ -107,14 +108,35 @@ class StoryCorpus(unittest.TestCase):
         self.assertEqual([vocab[i] for i in row[:start+1]], ['<book>', star, hero, moon, star, stop])
         self.assertEqual([vocab[i] for i in row[start+1:] if i], [moon, stop, '<end>'])
 
+    def test_role_normalization_preserves_relationships(self):
+        self.assertEqual(library.normalize('女の子は友達を呼んだ。彼女は猫と友達になった。'),
+                         ' Ｈ は Ｆ を呼んだ。 Ｈ は Ｆ と友達になった。')
+        self.assertEqual(library.normalize('友達を作った。友達ができた。'), '友達を作った。友達ができた。')
+
+    def test_shared_words_and_action_families_are_independent_vetoes(self):
+        unique = library.Unique()
+        text = 'あめあがりにふたりでかわへいきましたちいさなふねをうかべてどこまでいくのかみているととりがとまりました'
+        self.assertTrue(unique.accept(text, ['行く', '浮かべる', '止まる']))
+        self.assertFalse(unique.accept(text + 'よ', ['見る', '拾う', '歩く']))
+        self.assertFalse(unique.accept('おおきないけでかもをまちました', ['行く', '走る', '浮かべる', '喜ぶ', '止まる']))
+        self.assertTrue(unique.accept('あさはやくからおにぎりをにぎりました', ['止まる', '浮かべる', '行く']))
+
+    def test_plan_predicts_late_motif_and_companion_before_prose(self):
+        tokens = [('$H', '$H', False), ('池', 'いけ', False), ('月', 'つき', False),
+                  ('$F', '$F', False), ('池', 'いけ', False), ('。', '。', True)]
+        vocab = stories.SPECIAL + list(dict.fromkeys(tokens))
+        index = {w: i for i, w in enumerate(vocab)}
+        self.assertEqual(library.plan(tokens, [(1, '池'), (2, '月'), (4, '池')], index),
+                         [1, 5, 6, 7, 4, 5, 6, 7, 5, 8, 2])
+
     def test_neural_export(self):
         rows = stories.editions()
-        raw = (ROOT/'projects/ai-picture-book/story-v6.bin').read_bytes()
+        raw = (ROOT/'projects/ai-picture-book/story-v7.bin').read_bytes()
         magic, length, width, layers, heads = struct.unpack_from('<4sIHBB', raw)
-        self.assertEqual((magic, width, layers, heads), (b'QT01', 192, 4, 6))
+        self.assertEqual((magic, width, layers, heads), (b'QT01', 256, 6, 4))
         vocab = json.loads(raw[12:12+length])
         self.assertEqual(vocab[:4], stories.SPECIAL)
-        self.assertEqual(len(vocab), 4096)
+        self.assertEqual(len(vocab), 5120)
         words = {word for word, kana, join in vocab[4:]}
         self.assertTrue({'$H', '$F', 'は', '。', '見', 'た', '「', '」'} <= words)
         self.assertFalse((ROOT/'projects/ai-picture-book/teacher-stories.tsv').exists())

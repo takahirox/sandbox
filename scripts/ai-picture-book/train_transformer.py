@@ -11,9 +11,9 @@ import mlx.nn as nn
 import mlx.optimizers as optim
 import numpy as np
 
-from stories import LIMIT, fingerprint
+from stories import LIMIT
 
-WIDTH, HEADS, DEPTH = 192, 6, 4
+WIDTH, HEADS, DEPTH = 256, 4, 6
 
 
 class Block(nn.Module):
@@ -52,7 +52,7 @@ class Transformer(nn.Module):
         return self.head(self.norm(x))
 
 
-def export(model, vocab, path, teacher=()):
+def export(model, vocab, path, hashes):
     # QT01 has little-endian row scales followed by signed bytes per matrix.
     def floats(a):
         f.write(np.asarray(a.astype(mx.float32), dtype='<f4').tobytes())
@@ -67,7 +67,6 @@ def export(model, vocab, path, teacher=()):
         f.write(struct.pack('<4sIHBB', b'QT01', len(vocab), WIDTH, DEPTH, HEADS))
         f.write(vocab)
         # Only fingerprints leave the training environment.
-        hashes = [fingerprint(''.join(w[1] for w in tokens)) for _, tokens, _ in teacher]
         f.write(struct.pack('<I', len(hashes)))
         f.write(np.asarray(hashes, dtype='<u4').tobytes())
         matrix(model.embedding)
@@ -83,62 +82,73 @@ def export(model, vocab, path, teacher=()):
         floats(model.head.bias)
 
 
-def train(cache, distill):
-    mx.random.seed(92)
-    rng = np.random.default_rng(92)
+def batches(rows, rng, size):
+    # Shuffle within length buckets to avoid computing most padding logits.
+    lengths = np.count_nonzero(rows, axis=1) - 1
+    batches = []
+    for limit in range(64, LIMIT+1, 32):
+        indices = rng.permutation(np.flatnonzero((lengths <= limit) & (lengths > limit-32)))
+        for i in range(0, len(indices)-size+1, size):
+            batches.append((indices[i:i+size], limit))
+    rng.shuffle(batches)
+    for indices, limit in batches:
+        yield rows[indices, :limit+1]
+
+
+def train(cache, refine):
+    mx.random.seed(94)
+    rng = np.random.default_rng(94)
     vocab = (cache/'vocab.json').read_bytes()
-    rows = np.load(cache/'rows.npy')
+    rows = np.load(cache/'train.npy')
+    test = np.load(cache/'test.npy')
+    hashes = np.fromfile(cache/'copies', dtype='<u4')
     model = Transformer(len(json.loads(vocab)))
-    steps, peak, name = 4000, .0015, 'base'
-    teacher = []
-    if distill:
-        from stories import references, target
-        model.load_weights(str(cache/'base.safetensors'))
-        teacher = list(references())
-        index = {tuple(w) if i >= 4 else w: i for i, w in enumerate(json.loads(vocab))}
-        steps, peak, name = 950, .00055, 'student'
+    epochs, peak, warmup, prefix = 5, .0015, 200, 'epoch'
+    if refine:
+        model.load_weights(str(cache/'epoch5.safetensors'))
+        rows = np.load(cache/'refine.npy')
+        hashes = np.unique(np.concatenate([hashes, np.fromfile(cache/'refine-copies', dtype='<u4')]))
+        epochs, peak, warmup, prefix = 2, .00035, 30, 'adapt'
     opt = optim.AdamW(learning_rate=.001, weight_decay=.05)
 
-    def loss(model, batch, starts):
-        tokens = batch[:, :-1]
-        if distill:
-            # Vary the visible prefix across passes over the same references.
-            drop = mx.random.bernoulli(.085, tokens.shape) & (mx.arange(LIMIT) >= 4)
-            tokens = mx.where(drop, 0, tokens)
-        logits = model(tokens)
+    def loss(model, batch):
+        logits = model(batch[:, :-1])
         labels = batch[:, 1:]
-        mask = ((labels != 0) & (mx.arange(LIMIT) >= starts[:, None])).astype(mx.float32)
+        mask = (labels != 0).astype(mx.float32)
         return (nn.losses.cross_entropy(logits, labels) * mask).sum() / mask.sum()
 
     state = [model.state, opt.state, mx.random.state]
 
-    def update(batch, starts, lr):
+    def update(batch, lr):
         opt.learning_rate = lr
-        value, grad = nn.value_and_grad(model, loss)(model, batch, starts)
+        value, grad = nn.value_and_grad(model, loss)(model, batch)
         grad, _ = optim.clip_grad_norm(grad, 1.)
         opt.update(model, grad)
         return value
 
     update = mx.compile(update, inputs=state, outputs=state)
     start = time.monotonic()
-    for step in range(1, steps+1):
-        lr = peak * min(step/(12 if distill else 150), .55 + .45 * math.cos(math.pi*step/steps))
-        batch = rows[rng.integers(len(rows), size=24)]
-        starts = np.zeros(len(batch), dtype=np.int32)
-        if distill:
-            sample = rng.choice(len(teacher), 12, replace=False)
-            half = len(teacher) // 2
-            for j, i in enumerate(sample):
-                other = (i + half) % len(teacher)
-                batch[j], starts[j] = target(teacher[i], teacher[other], index, rng)
-        value = update(mx.array(batch), mx.array(starts), mx.array(lr))
-        mx.eval(value, state)
-        if step in (1, 10) or step % 100 == 0:
-            print(step, float(value), round(time.monotonic()-start, 2), flush=True)
+    size = 32
+    steps = len(rows)//size * epochs
+    step = 0
+    for epoch in range(1, epochs+1):
+        draws = 0
+        for batch in batches(rows, rng, size):
+            step += 1
+            draws += len(batch)
+            lr = peak * min(step/warmup, .55 + .45 * math.cos(math.pi*step/steps))
+            value = update(mx.array(batch), mx.array(lr))
+            mx.eval(value, state)
+            if step in (1, 10) or step % 200 == 0:
+                print(step, float(value), round(time.monotonic()-start, 2), flush=True)
 
-    model.save_weights(str(cache/f'{name}.safetensors'))
-    export(model, vocab, cache/f'{name}.bin', teacher)
+        model.eval()
+        losses = [float(loss(model, mx.array(batch))) for batch in batches(test, rng, size)]
+        print('epoch', epoch, draws, 'held out', np.mean(losses), flush=True)
+        model.save_weights(str(cache/f'{prefix}{epoch}.safetensors'))
+        export(model, vocab, cache/f'{prefix}{epoch}.bin', hashes)
+        model.train()
 
 
 if __name__ == '__main__':
-    train(Path(sys.argv[1]), '--distill' in sys.argv)
+    train(Path(sys.argv[1]), '--refine' in sys.argv)

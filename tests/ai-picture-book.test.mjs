@@ -4,7 +4,246 @@ import { after, before, test } from 'node:test';
 import { chromium } from '../workers/persistent-counter/node_modules/playwright/index.mjs';
 import { previewServer } from '../scripts/capture_screenshots.mjs';
 import { prepare, portraitFile, stream } from '../scripts/ai-picture-book/sample.mjs';
-import { effects, generateBook, loadModel, modelByteLimit, modelURL, places, props } from '../projects/ai-picture-book/model.mjs';
+import { developmentScore, effects, generateBook, hasNarrativeConflict, hasRepeatedAction, loadModel, modelByteLimit, modelURL, places, props } from '../projects/ai-picture-book/model.mjs';
+
+// Spaces mark model word boundaries, including particles and auxiliaries.
+const conflict = text => hasNarrativeConflict(text.split(' '));
+
+test('a dialogue turn cannot give the same speaker both sides of a question', () => {
+  const question = '「 どうして ？ 」 と 魚 が 聞き まし た 。 ';
+  assert.ok(conflict(question + '「 昔 から 」 と 魚 が 答え まし た 。'));
+  assert.ok(!conflict(question + '「 昔 から 」 と $H が 答え まし た 。'));
+  assert.ok(conflict('$F は 「 どこ ？ 」 と 尋ね た 。 $F が 「 森 」 と 答え た 。'));
+  assert.ok(!conflict('$F は 「 どこ ？ 」 と 尋ね た 。 $H が 「 森 」 と 答え た 。'));
+  assert.ok(conflict('小鳥 は 驚い て 、 小鳥 を 助け まし た 。'));
+  assert.ok(!conflict('小鳥 は 驚い た 。 $H が 小鳥 を 助け まし た 。'));
+});
+
+test('the speaker tag can precede or follow either line of dialogue', () => {
+  for (const question of [
+    '「 あなた は 誰 ？ 」 と $H は 聞き まし た 。 ',
+    '$H は 尋ね た 。 「 あなた は 誰 ？ 」 ',
+  ]) {
+    for (const reply of [
+      '$H は 答え まし た 。 「 雨 だ よ ！ 」',
+      '「 雨 だ よ ！ 」 と $H が 答え た 。',
+      '$H は 、 「 雨 だ よ ！ 」 と 答え た 。',
+    ]) {
+      assert.ok(conflict(question + reply));
+      assert.ok(!conflict(question + reply.replace('$H', '$F')));
+    }
+  }
+});
+
+test('calling to someone nearby needs a second participant', () => {
+  const call = 'そこで 、 近く に いる $H に 声 を かけ まし た 。';
+  assert.ok(conflict('$H は びっくり し た 。 ' + call));
+  assert.ok(!conflict('$F は びっくり し た 。 ' + call));
+  assert.ok(!conflict('$H は びっくり し た 。 ' + call.replace('$H', '$F')));
+  assert.ok(conflict('$H は 近く に い た $H に 話しかけ た 。'));
+  assert.ok(conflict('$H は $H に 近づい た 。'));
+  assert.ok(conflict('$H は 困っ た が 、 そこ に 通り かかっ た $H が 声 を かけ た 。'));
+  assert.ok(!conflict('$F は 困っ た が 、 そこ に 通り かかっ た $H が 声 を かけ た 。'));
+  assert.ok(!conflict('$H は 走っ た 。 近く に いる $H に $F が 声 を かけ た 。'));
+  assert.ok(!conflict('$H は 近く に い た 。 $F は $H に 話しかけ た 。'));
+  assert.ok(!conflict('$H は 走っ た 。 $F は 近く に いる $H に 声 を かけ た 。'));
+});
+
+test('a narrated pair needs a second participant before the joint action', () => {
+  const invitation = '$H は 言い まし た 。 「 大丈夫 、 一緒 に 歌お う ！ 」 ';
+  const pair = '二 人 は 楽しく 歌い まし た 。';
+  assert.ok(conflict('$H は 歌 が 大好き でし た 。 ' + invitation + pair));
+  assert.ok(conflict(invitation + 'ふたり で 歌っ た 。 $F が 来 た 。'));
+  assert.ok(conflict('$H は 一 人 で 「 友達 が ほしい 」 と 言っ た 。 ' + pair));
+  assert.ok(!conflict('$H は 「 二 人 で 歌い たい 」 と 思っ た 。'));
+  for (const intro of [
+    '$H は $F と 出かけ た 。 ',
+    '$H は 小鳥 を 見つけ た 。 ',
+    'お母さん が 来 た 。 ',
+    '宇宙 人 が 現れ まし た 。 ',
+    'その 声 は 「 私 も 叩き たい 」 と 言い まし た 。 ',
+    '「 こんにちは 」 と 木 が 言っ た 。 ',
+    '星 が 言い まし た 。 「 こんにちは 」 ',
+  ]) assert.ok(!conflict(intro + invitation + pair), intro);
+  assert.ok(!conflict(invitation + '「 うん ！ 」 と 答え まし た 。 ' + pair));
+});
+
+test('the unintroduced second singer is rejected before early acceptance', async () => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  const recent = [233, 214, 391, 179, 279, 223];
+  const random = stream(8712);
+  assert.ok(model.generate(random, recent));
+  assert.equal(model.generate(random, recent), null);
+});
+
+test('the rendered pages read the drum and diving verbs in context', async () => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  const text = book => book.pages.map(p => p.line).join('').replace(/[　…]/gu, '');
+  assert.match(text(model.generate(stream(8701))), /わたしもたたきたい/);
+  const dive = generateBook(model, [314, 185, 187, 447, 1819], stream(8706));
+  assert.match(text(dive), /うみにもぐりました/);
+});
+
+test('the two independent draws with duplicate child roles never reach ranking', async () => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  for (const [seed, attempt] of [[18, 2], [50, 4]]) {
+    const random = stream(seed);
+    for (let i = 1; i < attempt; i++) model.generate(random);
+    assert.equal(model.generate(random), null, `seed ${seed}`);
+  }
+});
+
+test('an achievement may follow a plan or failed attempt, but cannot restart without a new event', () => {
+  const built = '雪だるま を 作り まし た 。 ';
+  const completed = '雪だるま が でき まし た 。';
+  assert.ok(conflict(built + '「 やっ た 」 と $H が 言い まし た 。 ' + completed));
+  assert.ok(conflict('船 を 作り まし た 。 $F と 船 を 作る こと に し まし た 。'));
+  assert.ok(conflict('絵 を 描き 始め た 。 絵 を 描く こと に し た 。'));
+  assert.ok(!conflict('雪だるま を 作る こと に し た 。 作れ なかっ た 。 ' + completed));
+  assert.ok(!conflict(built + '船 が 完成 し まし た 。'));
+  assert.ok(!conflict(built + '溶け て しまっ た 。 翌日 、 ' + completed));
+  assert.ok(!conflict('「 雪だるま を 作っ た 。 」 と 言っ た 。 ' + completed));
+});
+
+test('ranking recognizes short repeated actions and circular decisions across clauses', () => {
+  for (const text of [
+    '貝殻 を 拾い上げ まし た 。 そこ に は 貝殻 が あり まし た 。 その 貝殻 を 拾い上げ 、',
+    'それ を 持っ て 帰り 、 家 に 持ち帰り まし た 。',
+    '太陽 の 光 を 浴び て 輝い て い た 。 光 を 浴び ながら 考え た 。',
+    '森 を 守る ため に 、 勇気 を 出し て 森 を 守る こと に し た 。',
+    '影 は 静か に 消え て いっ た 。 影 が 消え た が 、',
+    '石 を 拾っ た 。 石 を 拾い まし た 。',
+    '風船 が 空 に 飛ん で いく の を 見 た 。 風船 は 空 に 飛び まし た 。',
+    '話 を 聞い て 考え まし た 。 「 私 も 、 影 に 会い たい ！ 」 と 。 $H は 、 おばあさん の 話 を 聞い て 、',
+  ]) assert.ok(hasRepeatedAction(text.split(' ')), text);
+});
+
+test('ranking allows quoted echoes, changes of actor or object, plans and restarts', () => {
+  for (const text of [
+    '「 光 を 浴び た ！ 」 と 言っ た 。 光 を 浴び ながら 笑っ た 。',
+    '$H は 光 を 浴び た 。 $F は 光 を 浴び た 。',
+    '小鳥 が 森 へ 飛ん だ 。 小鳥 は 山 へ 飛ん だ 。',
+    '貝殻 を 拾い上げ 、 石 を 拾い上げ た 。',
+    '森 を 守る ため に 、 木 を 植える こと に し た 。',
+    '石 を 拾う こと に し た 。 石 を 拾っ た 。',
+    '石 を 拾い たかっ た 。 石 を 拾い まし た 。',
+    '影 が 消え た 。 影 が 現れ 、 また 影 が 消え た 。',
+    '貝殻 を 拾い上げ た 。 落とし て 、 貝殻 を 拾い上げ た 。',
+    '「 うん 」 と $H が 言っ た 。 「 うん 」 と $H が 言っ た 。',
+  ]) assert.ok(!hasRepeatedAction(text.split(' ')), text);
+});
+
+test('inflection checks distinguish a malformed past from a wish or a different verb', () => {
+  assert.ok(conflict('空 へ 飛ん で いき た 。'));
+  assert.ok(conflict('海 に 行き た 。'));
+  assert.ok(!conflict('空 へ 飛ん で いっ た 。'));
+  assert.ok(!conflict('海 に 行き たい 。 空 へ 飛ん で いき まし た 。'));
+  assert.ok(!conflict('長く 生き た 。'));
+  assert.ok(conflict('空 は 赤く て い て 、'));
+  assert.ok(!conflict('空 は 赤く て 美しかっ た 。'));
+  assert.ok(!conflict('空 は 赤く なっ て い て 、'));
+});
+
+const development = text => developmentScore(text.split(' '));
+
+test('an intention needs a subsequent narrated result involving the right object', () => {
+  const plan = '船 を 作る こと に し た 。 ';
+  assert.ok(development(plan + '船 が 完成 し た 。') > 0);
+  for (const ending of ['「 船 が でき た 。 」', '家 を 作っ た 。', '船 を 作り たい 。', '船 を 作れ なかっ た 。']) {
+    assert.ok(development(plan + ending) < 0, ending);
+  }
+  assert.ok(development('石 を 見つけ た 。 石 を 探し 始め た 。') < 0);
+  assert.ok(development('「 私 を 助け て ！ 」 と 鳥 が 言っ た 。 $H は 鳥 を 助け た 。') > 0);
+  const rescue = '花 を 助ける ため に 水 を あげ た 。 ';
+  assert.ok(development(rescue + '花 は 元気 に なっ た 。') > 0);
+  assert.ok(development(rescue + '鳥 は 元気 に なっ た 。') < 0);
+  assert.ok(development('「 山 へ 行き たい 」 山 に 着い た 。') > 0);
+  assert.ok(development('「 未来 へ 行き たい 」 過去 の 世界 に 着い た 。') < 0);
+});
+
+test('ranking tracks changes to the same object across dialogue and intervening actions', () => {
+  const found = '池 の 中 で 石 を 見つけ た 。 ';
+  const restore = '石 を 池 に 戻し た 。 ';
+  assert.ok(development(found + restore) < 0);
+  assert.ok(development(found + '石 を 拾っ た 。 ' + restore) >= 0);
+  assert.ok(development(restore + '水 を 家 に 運ん だ 。 石 を 庭 に 戻し た 。') < 0);
+  assert.ok(development(restore + '石 を 家 に 運ん だ 。 ' + restore) >= 0);
+  const reading = '手紙 を 読ん で い た 。 「 すごい ！ 」 ';
+  assert.ok(development(reading + '手紙 を 開い た 。') < 0);
+  assert.ok(development(reading + '本 を 開い た 。') >= 0);
+  assert.ok(development(reading + '手紙 を 閉じ た 。 手紙 を 開い た 。') >= 0);
+  assert.ok(development('氷 が 溶け た 。 「 氷 が 溶け ちゃう ！ 」') < 0);
+  assert.ok(development('「 氷 が 溶け ちゃう ！ 」 氷 が 溶け た 。') >= 0);
+  assert.ok(development('友達 に なっ た 。 「 友達 に なろ う ！ 」') < 0);
+  assert.ok(development('友達 に なっ た 。 二 人 は 友達 に なり まし た 。') < 0);
+  assert.ok(development('「 友達 に なろ う ！ 」 友達 に なっ た 。') >= 0);
+});
+
+test('ranking distinguishes earlier actions from future plans across verb forms', () => {
+  assert.ok(development('描い た 絵 を 描く こと に し た 。') < 0);
+  assert.ok(development('描い た 絵 を 飾る こと に し た 。') >= 0);
+  assert.ok(development('踊り 始め た 。 踊る こと に し た 。') < 0);
+  assert.ok(development('踊り 始め た 。 翌日 、 踊る こと に し た 。') >= 0);
+  assert.ok(development('花 が 咲き まし た 。 花 が 咲く の を 楽しみ に し た 。') < 0);
+  assert.ok(development('花 が 咲く の を 楽しみ に し た 。 花 が 咲い た 。') >= 0);
+});
+
+test('an offer is not a revelation and the source should not become the pupil', () => {
+  const claim = '鳥 たち が $H に 「 道 を 知っ て いる よ 」 と 言っ た 。 ';
+  assert.ok(development(claim + '$H は 鳥 たち に 道 を 教え た 。') < 0);
+  assert.ok(development(claim + '鳥 たち は $H に 道 を 教え た 。') > 0);
+  const offer = '「 秘密 を 教え て あげる 」 ';
+  assert.ok(development(offer + '妖精 は 消え た 。') < 0);
+  assert.ok(development(offer + '妖精 は 秘密 を 教え て くれ た 。') > 0);
+});
+
+test('action loops and reversals lose early acceptance and the final comparison on the shipped model', async () => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  // Replay the original title histories so earlier changes cannot hide a regression.
+  assert.equal(model.generate(stream(3085), [233, 388, 187, 185]), null);
+  for (const [seed, recent, attempt, pattern] of [
+    [8, [], 3, /貝殻を拾い上げ.*貝殻を拾い上げ/],
+    [10, [], 4, /光を浴び.*光を浴び/],
+    [32, [], 1, /森を守るために.*森を守ることに/],
+    [9412, [331], 8, /影は消えたが.*影は消え/],
+    [3086, [214, 233, 388, 187, 185], 4, /魚を川に戻し.*魚を村に戻し/],
+    [3089, [185, 219, 223, 214, 233, 388], 5, /秘密を知っている.*秘密を教えたい/],
+    [3092, [230, 419, 179, 185, 219, 223], 1, /本を読んで.*本を開き/],
+    [9406, [187, 223, 243, 214, 291], 2, /溶けてしまい.*溶けちゃう/],
+    [2602, [230], 1, /過去に行ける.*未来の世界に着き/],
+  ]) {
+    const proposals = [];
+    const winner = generateBook({ generate(...args) {
+      const book = model.generate(...args);
+      proposals.push(book);
+      return book;
+    } }, recent, stream(seed));
+    const original = proposals[attempt - 1];
+    assert.match(original.surface, pattern);
+    assert.ok(original.score < 2.6, `seed ${seed}`);
+    assert.doesNotMatch(winner.surface, pattern);
+  }
+});
+
+test('the four high-scoring review proposals are rejected even with the original cast and history', async () => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  // Replay the old title IDs independently so a changed winner in an earlier
+  // book cannot hide a regression. The third draw now chooses the cast.
+  for (const [seed, recent, attempts] of [
+    [1504, [179, 471, 391], 4],
+    [1506, [245, 274, 179, 471, 391], 3],
+    [1509, [219, 662, 331, 245, 274, 179], 3],
+    [1510, [471, 219, 662, 331, 245, 274], 3],
+  ]) {
+    const random = stream(seed);
+    let book;
+    for (let i = 0; i < attempts; i++) {
+      let draw = 0;
+      book = model.generate(() => ++draw === 3 ? 0 : random(), recent);
+    }
+    assert.equal(book, null, `seed ${seed}`);
+  }
+});
 
 test('the shipped Transformer samples personalized, illustrated pages within the reading bounds', async () => {
   const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
@@ -36,13 +275,14 @@ test('both sentence stops and the end of the book come from the neural output la
   const vocab = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + view.getUint32(4, true))));
   const stop = vocab.findIndex(([word]) => word === '。');
   assert.ok(stop > 3);
+  assert.ok(loadModel(bytes.buffer).generate(stream(2)));
   // QT01 ends in one float32 output bias per token. Suppressing this
   // particular logit must prevent completion even with the same RNG.
   for (const id of [stop, vocab.indexOf('<end>')]) {
     const offset = bytes.length - (vocab.length - id) * 4;
     const bias = view.getFloat32(offset, true);
     view.setFloat32(offset, -1000, true);
-    assert.equal(loadModel(bytes.buffer).generate(stream(1)), null);
+    assert.equal(loadModel(bytes.buffer).generate(stream(2)), null);
     view.setFloat32(offset, bias, true);
   }
 });
@@ -51,21 +291,27 @@ test('a matching teacher fingerprint vetoes a completed neural sample', async ()
   const bytes = Uint8Array.from(await readFile(modelURL));
   const view = new DataView(bytes.buffer);
   const start = 12 + view.getUint32(4, true);
-  assert.equal(view.getUint32(start, true), 80);
-  const book = loadModel(bytes.buffer).generate(stream(1));
-  const text = book.pages.map(p => p.line).join('').replaceAll(book.friend, '$F').replace(/[　…。、「」！？]/gu, '');
+  assert.equal(view.getUint32(start, true), 78918);
+  const book = loadModel(bytes.buffer).generate(stream(2));
+  const text = book.reading.replace(/[　…。、「」！？]/gu, '');
   let hash = 2166136261;
   for (const c of text) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619);
   view.setUint32(start + 4, hash, true);
-  assert.equal(loadModel(bytes.buffer).generate(stream(1)), null);
+  assert.equal(loadModel(bytes.buffer).generate(stream(2)), null);
 });
 
-test('sampling retries an invalid proposal, then fails closed after five attempts', () => {
+test('sampling retries an invalid proposal, then fails closed after eight attempts', () => {
   let calls = 0;
-  const model = { generate: () => ++calls === 2 ? { title: 'ほし' } : null };
-  assert.deepEqual(generateBook(model, []), { attempts: 2, title: 'ほし' });
+  const model = { generate: () => ++calls === 2 ? { title: 'ほし', score: 3 } : null };
+  assert.deepEqual(generateBook(model, []), { attempts: 2, title: 'ほし', score: 3 });
   assert.equal(generateBook(model, []), null);
-  assert.equal(calls, 7);
+  assert.equal(calls, 10);
+});
+
+test('ranking keeps a usable earlier book when later attempts score lower or fail', () => {
+  const proposals = [{ score: 1 }, { score: 2 }, null, { score: 0 }, null, null, null, null];
+  assert.deepEqual(generateBook({ generate: () => proposals.shift() }, []), { score: 2, attempts: 8 });
+  assert.equal(proposals.length, 0);
 });
 
 test('reject malformed, oversized and truncated weights', async () => {
@@ -88,7 +334,7 @@ after(async () => {
 
 async function open(t, init, model) {
   const page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 412, height: 820 } });
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(16000);
   const errors = [], paths = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('websocket', () => errors.push('WebSocket'));
@@ -98,12 +344,12 @@ async function open(t, init, model) {
     const file = url.pathname.slice(root.length);
     if (url.origin !== preview.origin || !url.pathname.startsWith(root) || url.search
         || !['', 'app.mjs', 'shelf.mjs', 'portrait.mjs', 'character.mjs', 'art.mjs', 'style.css',
-          'limits.mjs', 'model.mjs', 'worker.mjs', 'story-v6.bin', 'narration.mjs'].includes(file) || req.method() !== 'GET') {
+          'limits.mjs', 'model.mjs', 'worker.mjs', 'story-v7.bin', 'narration.mjs'].includes(file) || req.method() !== 'GET') {
       errors.push('unexpected network request');
       return route.abort();
     }
     paths.push(file);
-    if (model && file === 'story-v6.bin') return model(route);
+    if (model && file === 'story-v7.bin') return model(route);
     if (file === 'worker.mjs') {
       // Fix only the worker's random stream, still running the real trained weights.
       const response = await route.fetch();
@@ -372,7 +618,7 @@ test('local portrait, literal name, turns, rotation, atomic save, reload without
   await page.click('#prev');
   await page.click('#save');
   await page.getByText('ほぞんずみ').waitFor();
-  assert.equal(paths.filter(path => path === 'story-v6.bin').length, 1);
+  assert.equal(paths.filter(path => path === 'story-v7.bin').length, 1);
   const savedKeys = await page.evaluate(async () => {
     const shelf = await import('./shelf.mjs');
     const [cover] = await shelf.list();
@@ -388,7 +634,7 @@ test('local portrait, literal name, turns, rotation, atomic save, reload without
   await page.click('.cover');
   assert.deepEqual(await snapshot(page), first);
   assert.ok(await page.isDisabled('#save'));
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v6.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v7.bin'));
   await page.click('#library');
   page.once('dialog', d => d.dismiss());
   await page.click('.remove');
@@ -627,7 +873,7 @@ test('a full shelf lets the reader free space and explicitly save the same illus
   await page.click('#library');
   await page.getByRole('button', { name: title, exact: true }).click();
   await narrateAll(page, original.map(([line]) => line));
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v6.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v7.bin'));
 });
 
 test('denied camera, bad file and canceled decode allow local recovery', async t => {
@@ -1041,5 +1287,5 @@ test('a pre-illustration shelf book opens byte-for-byte without portrait or stor
     new Uint8Array(await window.images.get(image.src).arrayBuffer()));
   assert.ok(oldImage.equals(bytes));
   assert.equal(await page.textContent('article p'), 'もり');
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v6.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v7.bin'));
 });

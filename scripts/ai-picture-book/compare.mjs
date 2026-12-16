@@ -1,4 +1,4 @@
-// Compare independently seeded draws without the UI's recent-title exclusion.
+// Compare independent draws or replay the UI's rolling six-title history.
 // Accept a checkout path so no previous model needs to ship with the site.
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -6,17 +6,31 @@ import { pathToFileURL } from 'node:url';
 import { stream } from './sample.mjs';
 
 const json = process.argv.includes('--json');
-const roots = process.argv.slice(2).filter(arg => arg !== '--json');
+const session = process.argv.slice(2).find(arg => arg === '--session' || arg.startsWith('--session='));
+const range = session === '--session' ? '9401-9406' : session?.slice('--session='.length) ?? '1-64';
+const [first, last] = range.split('-').map(Number);
+if (!/^\d+-\d+$/.test(range) || !Number.isSafeInteger(last) || first > last) {
+  throw Error('Expected --session=FIRST-LAST');
+}
+const roots = process.argv.slice(2).filter(arg => arg !== '--json' && arg !== session);
 for (const root of roots.length ? roots : ['.']) {
-  const { modelURL, loadModel } = await import(pathToFileURL(resolve(root, 'projects/ai-picture-book/model.mjs')));
+  const { modelURL, loadModel, generateBook, maxAttempts = 5 } = await import(pathToFileURL(resolve(root, 'projects/ai-picture-book/model.mjs')));
   const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
   const books = [];
   let attempts = 0;
-  for (let seed = 1; seed <= 64; seed++) {
+  const recent = [];
+  for (let seed = first; seed <= last; seed++) {
     const random = stream(seed);
     let book;
     const before = attempts;
-    for (let i = 0; i < 5 && !book; i++) {
+    if (generateBook) {
+      book = generateBook(model, recent, random);
+      if (book && session) {
+        recent.unshift(book.titleId);
+        if (recent.length > 6) recent.pop();
+      }
+      attempts += book?.attempts ?? maxAttempts;
+    } else for (let i = 0; i < 5 && !book; i++) {
       attempts++;
       book = model.generate(random);
     }
