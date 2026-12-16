@@ -7,7 +7,7 @@ export const modelByteLimit = 192 * 1024;
 const cues = {
   花: 'はな', 実: 'りんご', 音: 'notes', 雨: 'rain', 風: 'wind', 空: 'cloud',
   光: 'shine', 星: 'stars', 月: 'moon', 鳥: 'bird', 木: 'oak', 海: 'wave', 船: 'ふね',
-  町: 'town', 手: 'てがみ', 雪: 'snow', 水: 'stream', 種: 'seed', 道: 'path', 夢: 'sleep',
+  町: 'clear', 手: 'てがみ', 雪: 'snow', 水: 'stream', 種: 'seed', 道: 'path', 夢: 'sleep',
 };
 const locations = { 町: 'まち', 雪: 'ゆきやま', 海: 'うみべ', 船: 'うみべ', 空: 'くものうえ',
   木: 'もり', 花: 'はなばたけ', 道: 'おか', 水: 'おか', 種: 'おか' };
@@ -30,6 +30,10 @@ export function loadModel(buffer) {
   }
   const { counts, goals, edges } = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(buffer, 4)));
   if (!Array.isArray(goals) || !Array.isArray(edges) || goals.length > 128 || edges.length > 512) throw Error('Invalid lexicon');
+  for (const [, , place, , ending = place, sky, forbidden] of goals) {
+    if (!places.includes(ending) || ![undefined, 'day', 'night', 'rain'].includes(sky)
+        || (forbidden && !effects.includes(forbidden))) throw Error('Invalid scene requirements');
+  }
   const totals = {};
   let numericBytes = 0;
   for (const [key, row] of Object.entries(counts)) {
@@ -56,7 +60,8 @@ export function loadModel(buffer) {
       const [a, b] = goals[i][0];
       return ((1 + (counts.start[a] || 0)) * (1 + (counts.end[b] || 0))) ** .22;
     });
-    const [[start, end], title, place, [first, second, reminder, answer, last]] = goals[titleId];
+    const [[start, end], title, place, [first, second, reminder, answer, last],
+      ending = place, sky, forbidden] = goals[titleId];
     const friend = draw(random, friends, () => 1);
     const length = Number(draw(random, Object.keys(counts.length), k => counts.length[k]));
     if (!Number.isInteger(length) || length < 6 || length > 10) return null;
@@ -85,13 +90,15 @@ export function loadModel(buffer) {
       }
       while (options.length && --budget >= 0) {
         const edge = draw(random, options, score);
-        const [, b, act] = edge;
+        options.splice(options.indexOf(edge), 1);
+        const [, b, act, lines] = edge;
+        // Reject the whole event, including its text, before following it.
+        if (forbidden && lines.some(line => line.startsWith(forbidden + ':'))) continue;
         visited.add(b);
         path.push(edge);
         if (extend(a, b, act, pages + edge[3].length)) return true;
         path.pop();
         visited.delete(b);
-        options.splice(options.indexOf(edge), 1);
       }
       return false;
     }
@@ -129,17 +136,22 @@ export function loadModel(buffer) {
         add(line, arriving ? b : a, pose, arriving ? locations[b] : undefined, j ? '' : prefix);
       }
     }
-    add(answer, end, 'give', locations[end] || place);
-    add(last, end, 'wave', locations[end] || place);
+    add(answer, end, 'give', ending);
+    add(last, end, 'wave', ending);
     const book = parse(fields, titleId);
     if (!book) return null;
     // Keep the weather and light through intervening close-ups and dialogue.
     let night = false, raining = false;
-    for (const page of book.pages) {
+    for (const [i, page] of book.pages.entries()) {
       if (/あさに|あくるあさ|あさだよ|おひさま|ひるま/.test(page.line)) night = false;
       if (['stars', 'moon'].includes(page.effect) || /くらくて|よるに|ゆうひ/.test(page.line)) night = true;
       if (page.effect === 'rain') raining = true;
       if (['shine', 'moon', 'stars', 'snow', 'cloud'].includes(page.effect) || /さいごの　ひとつぶ/.test(page.line)) raining = false;
+      // A return home can change both the time and weather on the final spread.
+      if (sky && i >= book.pages.length - 2) {
+        night = sky === 'night';
+        raining = sky === 'rain';
+      }
       if (page.effect === 'sleep') page.pose = 'look';
       page.night = night;
       page.raining = raining;
@@ -160,7 +172,7 @@ export function generateBook(model, recent, random = Math.random) {
 export const places = 'もり うみべ おか はなばたけ ゆきやま くものうえ うみのそこ えき おしろ つき まち としょかん ぱんや'.split(' ');
 const friends = ['うさぎ', 'くま', 'ねこ', 'きつね', 'ぱんだ', 'たぬき'];
 export const props = 'おうかん かい かがみ すず たいこ たこ てがみ はな ぱん ふうせん ふで ふね ほし ほん ぼうし りんご'.split(' ');
-export const effects = 'bird cloud moon oak path shine snow stream town wave wind bubbles buns clear door fish halves meal notes rain rainbow seed shadow sleep snowman stars sunset tracks train tree'.split(' ');
+export const effects = 'bird cloud moon oak path shine snow stream clock wave wind bubbles buns clear door fish halves meal notes rain rainbow seed shadow sleep snowman stars sunset tracks train tree'.split(' ');
 
 // References are literal. The worker never sees the name or image.
 export function parse(fields, titleId) {

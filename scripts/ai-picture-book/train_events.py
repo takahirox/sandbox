@@ -129,10 +129,13 @@ def lexicon(counts, train_ids):
     # Source labels stay offline. Never export source titles, IDs, texts or paths.
     goals, edges = [], []
     for line in lines('wishes.txt'):
-        source, pair, title, place, text = line.split(' ', 4)
+        source, pair, title, settings, text = line.split(' ', 4)
         if source not in train_ids or len(text.split('/')) != 5 or 'H' not in text.split('/')[0]:
             raise ValueError('unverified source or invalid goal ' + source)
-        goals.append([pair, title, place, text.split('/')])
+        place, *rules = settings.split('/')
+        if len(rules) > 3:
+            raise ValueError('invalid scene requirements ' + source)
+        goals.append([pair, title, place, text.split('/'), *rules])
     for line in lines('events.txt'):
         key, text = line.split(' ', 1)
         a, b, act = key[0], key[1], key[2:]

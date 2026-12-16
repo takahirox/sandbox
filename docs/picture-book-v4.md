@@ -1,7 +1,7 @@
 # Japanese picture books from story events
 
 For [#88](https://github.com/takahirox/sandbox/issues/88), the [reader](ai-picture-book.md)
-now ships a **100,686-byte** statistical model. On the same 64 seeds as
+now ships a **101,134-byte** statistical model. On the same 64 seeds as
 [v3](picture-book-long.md), 64 books finished on the first try. None repeated a
 full training work. Of 2,016 pairs of generated books, none shared even half
 of the shorter book's distinct normalized 12-character passages. V3 had 76
@@ -129,6 +129,12 @@ from a work without memorizing its wording. No v3 teacher rows enter v4.
 5. Each move supplies an action, scene and optional object override.
    [Canvas](../projects/ai-picture-book/art.mjs) adds eleven cues, including
    wind, moon, stream and bird. Weather and light persist across dialogue.
+   The opening annotation can specify a return location, sky and forbidden
+   cue. For example, `まち/まち/day/clock` rules out entire clock events
+   before following their edges. Houses alone indicate town. Only a
+   `clock:` cue requests a tower. Both resolution pages use the specified
+   location (defaulting to the opening) and, where required, daylight,
+   night or rain. This lets the child bring flowers back to the snow.
    The worker knows neither the portrait nor the name. The app binds the
    name and draws the same child on every page. The existing five attempts,
    job timer, local speech controls, cancellation and shelf schema still apply.
@@ -152,7 +158,7 @@ cache=$(mktemp -d)
 python3 scripts/ai-picture-book/corpus.py fetch "$cache"
 python3 scripts/ai-picture-book/train_events.py "$cache"
 shasum -a 256 projects/ai-picture-book/story-v4.bin
-# 237a6f66a6d5fb9afa7abf6a5240904f5094c6523fe0c069cd6eac7c9ace5153
+# 7ca0455d3c12880357ee2a51660fa1e645aecc98cc739fa9ce41b493c410daa1
 python3 -m unittest discover -s tests -v
 node --test tests/ai-picture-book.test.mjs
 node --test tests/gallery.test.mjs
@@ -195,7 +201,12 @@ compare the learned representation and repetition *between* generated books.
 | Shared two-page passages / distinct | 251 / 498 | 195 / 828 |
 | Shared four-page passages / distinct | 222 / 541 | 50 / 1,002 |
 | Shared six-page passages / distinct | 190 / 557 | 5 / 922 |
-| Distinct middle predicate sequences | 40 | 50 |
+| Classified middle pages / total | 1,009 / 1,009 | 991 / 991 |
+| Distinct middle sequences, all nine roles | 53 | 64 |
+| Distinct sequences, six action roles only | 51 | 64 |
+| Pairs within two edits, all roles / actions only | 46 / 111 | 0 / 56 |
+| Repeated openings with multiple final lines | 16 / 17 | 0 / 21 |
+| Repeated last middle pages with multiple final lines | 2 / 14 | 6 / 10 |
 | Opening problems / largest group | 26 / 6 | 38 / 4 |
 | Different final lines masking animal | 21 | 38 |
 | Settings / animals | 13 / 6 | 7 / 6 |
@@ -206,20 +217,60 @@ against the smaller set across all 2,016 pairs. A shared passage is a
 run of consecutive normalized pages found in at least two books. A single
 page still appears in up to 17 v4 books (13 for v3). The improvement is
 strongest over several pages. In a separate stress pass over seeds 1–5,000,
-five initial v4 proposals failed, so retaining retries matters.
+five initial v4 proposals failed, so retaining retries matters. All 145
+clockless villages avoided clock cues and chimes. Both closing pages
+were dry and sunlit in those books and in all 62 snow-country books,
+which returned to ゆきやま. Regression seeds include 10, 58, 214, 367
+and 381.
 
-To check plots beyond titles, strip the first and last two pages and
-apply the same eight Japanese predicate probes to both generators, collapsing
-adjacent repeats and skipping unmatched lines. This ignores character and
-prop swaps but misses implicit actions. The most frequent such sequence
-occurred seven times in v4 and six in v3. The opening count uses the
-one-to-one title mapping as a coarse proxy. Inverting the v4 scene vocabulary
-also gave **64 distinct ordered motif routes**. All 471 adjacent pairs
+### What varies in the middle
+
+The training tokenizer's substring rules confuse はずみます with seeing,
+こまっています with waiting and とけいって with going. They also missed
+643 of 991 v4 middle pages. The previous predicate comparison is withdrawn.
+The paired audit now uses [whole-page annotations](../scripts/ai-picture-book/middle-pages.tsv)
+made by reading the generated Japanese from both versions. Exclude the
+first and last two pages, mask the speakers, remove spaces and strip
+optional leading connectives or encouragement. Each of the 735 distinct
+texts gets one label for the main event. The audit requires an exact
+match and stops on missing, invalid or duplicate annotations. No model
+action tags, poses or title IDs enter these sequences.
+
+The shared roles are handling or making something, sharing or helping,
+movement, performance or expressive gesture, pausing or sleeping,
+transformation, speech or thought, noticing or investigating, and
+describing a state. For example, the moon bouncing to a song counts
+as performance, a shrinking bubble as change, a troubled tree as state
+and the question about the duck's clock as speech. A page can contain
+several events. Codex assigned the labels. No independent reader checked
+agreement. New output can require fresh annotations.
+
+Collapse neighboring repeats. As a sensitivity check, first remove
+speech, observation and description, then collapse. This leaves 609
+v3 and 604 v4 action pages before collapsing and an average of 7.69
+and 7.16 runs per book afterward. No sequence is empty. Count pairs
+within two single-role insertions, deletions or substitutions to see
+how much exact uniqueness depends on small changes. This fixed threshold
+is sensitive to length. V4 still has 56 similar action pairs. Movement
+rose from 119 to 199 pages while direct handling fell from 188 to 101.
+The shift includes both the travelers' actions and movement in the scenery.
+
+Inverting the v4 scene vocabulary also gave **64 distinct ordered motif routes**. All 471 adjacent pairs
 occur in training, but only 31 of 343 four-motif runs and none of 215
 six-motif runs do. No generated route appeared intact even as a subsequence
 of consecutive training events.
 
 ### Reading the results
+
+The opening count groups books by title as a proxy for the initial problem.
+For each repeated opening or repeated page immediately before the payoff,
+count groups with more than one final line after the same masking. The
+results suggest greater variety in the middle alongside a rigid link
+between the opening and ending. The same echo from a pebble in water
+leads to playing a flute, helping a chick sing, teaching a leaf to sing
+or drumming for flowers (v4 seeds 12, 14, 23 and 56). Sound connects
+each scene to its payoff, but the earlier journey can be interchangeable.
+These measures cannot establish causal continuity or count distinct themes.
 
 In v3 seeds 2 and 3 the same sleepy train leads to rescuing fish or
 repairing a rainbow. V4 binds its endings more tightly. Seeds 1, 16, 22
@@ -256,31 +307,31 @@ decode and two frames. Gap is the longest animation-frame interval.
 
 | Version, seed | Pages | Init | Inference | Reply | Complete | Read | Frames | Gap |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| v3 1 | 17 | 3.7 | 14.3 | 27.8 | 303.3 | 399.7 | 22 | 65.9 |
-| v3 2 | 21 | 3.5 | 18.1 | 28.2 | 369.8 | 416.6 | 25 | 17.7 |
-| v3 3 | 23 | 3.1 | 18.1 | 27.3 | 402.9 | 450.7 | 27 | 17.4 |
-| v3 4 | 17 | 3.1 | 15.6 | 24.5 | 302.9 | 350.0 | 21 | 17.5 |
-| v4 1 | 24 | 2.7 | 0.8 | 13.3 | 403.1 | 500.1 | 29 | 64.4 |
-| v4 2 | 17 | 2.4 | 0.7 | 9.9 | 285.7 | 332.8 | 20 | 18.2 |
-| v4 3 | 19 | 2.2 | 0.7 | 9.0 | 318.8 | 366.4 | 22 | 17.9 |
-| v4 4 | 16 | 2.4 | 0.7 | 9.0 | 269.4 | 316.1 | 19 | 17.3 |
+| v3 1 | 17 | 3.7 | 16.1 | 30.1 | 303.0 | 399.7 | 23 | 65.0 |
+| v3 2 | 21 | 3.3 | 18.4 | 28.2 | 368.7 | 415.7 | 25 | 17.6 |
+| v3 3 | 23 | 3.5 | 19.3 | 29.2 | 402.9 | 450.7 | 27 | 18.1 |
+| v3 4 | 17 | 3.2 | 15.0 | 23.9 | 302.1 | 349.8 | 21 | 17.8 |
+| v4 1 | 24 | 2.7 | 0.8 | 13.1 | 402.9 | 499.8 | 28 | 65.4 |
+| v4 2 | 17 | 2.6 | 0.7 | 10.4 | 286.4 | 333.2 | 20 | 17.5 |
+| v4 3 | 19 | 2.5 | 0.7 | 9.0 | 319.8 | 366.5 | 22 | 17.3 |
+| v4 4 | 16 | 3.0 | 0.9 | 11.6 | 269.8 | 315.6 | 19 | 17.4 |
 
-Model bytes fell from 492,112 to 100,686 uncompressed. A separate idle
+Model bytes fell from 492,112 to 101,134 uncompressed. A separate idle
 document loaded each model with GC before and after. CDP used JS heap
 and backing-store deltas were +92,632 and +2,145,499 bytes for v3 and
-+411,996 and +11 for v4. This includes any retained response buffer and
++419,224 and +11 for v4. This includes any retained response buffer and
 object overhead. It approximates model cost outside the worker. The
 decoder's numeric estimate alone omits strings and objects. In the actual
-app first-book main JS heap deltas were +1,874,188 and +2,644,862 bytes
+app first-book main JS heap deltas were +1,859,188 and +2,636,750 bytes
 with precise memory reporting. GC makes repeat deltas noisy. JPEGs totaled
-2.00–2.84 MB and 1.98–3.01 MB per book respectively. Neither measurement
+2.00–2.84 MB and 1.99–3.01 MB per book respectively. Neither measurement
 captures process peak or native surfaces. More pages still cost more
 time despite faster inference. No physical Pixel, throttled CPU or real
 network measurement was made.
 
 The normal site build and gallery network checks passed. The built preview
 generated, saved and read the samples. A separate v4 run with the context
-offline after saving reached おしまい at 24 / 24 in 98.7 seconds via local
+offline after saving reached おしまい at 24 / 24 in 98.2 seconds via local
 speech. Automated checks cover six-page and photographic shelf fixtures,
 speech and missing voices, cancellation, failures, retries, name isolation,
 and allowed static requests. First use needs access to the site's static
@@ -349,11 +400,11 @@ The brush returns after the shell releases the sea. The star ladder is suggested
 16. 「この　きに　きめた」　そらが　みんなを　よびました。
 17. はっぱの　かさは　ひろいこと。　したで　おにごっこまで　できました。
 
-The rain and tree support the shelter problem. The clock tower signals town, but the individual flower shops and the final crowd are missing.
+The rain and tree support the shelter problem. The houses signal town, but the individual flower shops and the final crowd are missing.
 
 ### Seed 3 · そらと かぞえきれないほし · 19 pages
 
-![Counting stars, dreaming, moonlight, blowing leaves and the town clock](picture-book-v4-3.jpg)
+![Counting stars, dreaming, moonlight, blowing leaves and the town rooftops](picture-book-v4-3.jpg)
 
 1. そらと　うさぎは　ほしを　かぞえて　いました。
 2. 「どこまで　かぞえたっけ」　ふたりとも　わからなく　なりました。

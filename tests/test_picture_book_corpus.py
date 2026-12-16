@@ -8,12 +8,30 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts/ai-picture-book'))
+from audit import annotations, edits, middle
 from corpus import body, check, edition, key, manifest, split
 from train_events import fit, lexicon, tokenize
 sys.path.pop(0)
 
 
 class StoryCorpus(unittest.TestCase):
+    def test_audit_classifies_complete_pages_and_rejects_unknowns(self):
+        labels = annotations()
+        lines = [
+            'ねこの　うたに　つきが　あわせて　はずみます。',
+            'めは　ちょっぴり　のびて　また　ちぢみます。',
+            '「みて」　われめに　たねが　はさまっています。',
+            'そして、　きが　りょうてを　ひろげて　こまっています。',
+            '「あひるに　ぴったりの　とけいって　なんだろう」　$Hが　いいました。',
+            'とりと　いっしょに　みなとで　まつと…',
+        ]
+        book = dict(friend='ねこ', pages=[{}, {}, *[dict(line=s) for s in lines], {}, {}])
+        self.assertEqual(list(middle(book, labels)), ['perform', 'change', 'notice', 'state', 'talk', 'pause'])
+        book['pages'][2]['line'] = 'あたらしい　うたに　はずみます。'
+        with self.assertRaises(ValueError):
+            list(middle(book, labels))
+        self.assertEqual(edits(['move', 'pause'], ['move', 'share', 'change']), 2)
+
     def test_remove_metadata_and_ruby(self):
         data = io.BytesIO()
         with zipfile.ZipFile(data, 'w') as z:
@@ -60,6 +78,10 @@ class StoryCorpus(unittest.TestCase):
         self.assertEqual(sum(data['counts']['start'].values()), len(train))
         self.assertEqual(sum(data['counts']['end'].values()), len(train))
         self.assertEqual(lexicon(data['counts'], train), (data['goals'], data['edges']))
+        for _, _, _, pages in data['edges']:
+            for page in pages:
+                if 'とけいだい' in page:
+                    self.assertTrue(page.startswith('clock:'), page)
         with self.assertRaises(ValueError):
             lexicon(data['counts'], set())
         with self.assertRaises(ValueError):
