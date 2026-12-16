@@ -77,8 +77,8 @@ export function paint(canvas, scene, character, page = 0) {
       oval(57, -12, 42, 28, tint);
     });
   }
-  function star(x, y, size, tint = gold) {
-    at(x, y, size, .2, () => path('M0 -50 L15 -17 52 -11 26 15 32 49 0 31 -34 49 -27 12 -53 -13 -16 -18Z', tint));
+  function star(x, y, size, tint = gold, angle = .2) {
+    at(x, y, size, angle, () => path('M0 -50 L15 -17 52 -11 26 15 32 49 0 31 -34 49 -27 12 -53 -13 -16 -18Z', tint));
   }
   function flower(x, y, size, tint, angle = rand()) {
     at(x, y, size, angle, () => {
@@ -179,17 +179,31 @@ export function paint(canvas, scene, character, page = 0) {
       }
     });
   }
-  function tree(x, y, size, tint, fruit = false) {
+  function tree(x, y, size, tint, kind) {
     at(x, y, size, 0, () => {
+      if (kind === 'treeShadow') {
+        path('M-13 0 L-6 -185 H6 L13 0Z M0 -86 L-79 -155 L0 -110 L79 -155Z', tint);
+        c.translate(0, -96);
+        c.scale(1, .73);
+      }
       oval(0, -205, 109, 150, tint);
       oval(-71, -173, 62, 89, tint);
       oval(70, -168, 71, 85, tint);
-      path('M-9 0 L-4 -245 8 0Z', '#79533e');
-      path('M0 -94 L-68 -161 M0 -140 L58 -202', '#79533e', 7);
-      for (let i = 0; i < 24; i++) {
-        oval(rand() * 160 - 80, -285 + rand() * 165, 5, 12, '#ecf89255', rand() * 2 - 1);
+      if (kind === 'treeShadow') return;
+      const silver = kind === 'silverOak';
+      const bark = silver ? '#637589' : '#79533e';
+      if (kind === 'fruitPair') {
+        path('M0 0 V-136 M-81 -269 Q-69 -178 0 -136 Q69 -178 81 -269', bark, 13);
+      } else {
+        path('M-9 0 L-4 -245 8 0Z', bark);
+        path('M0 -94 L-68 -161 M0 -140 L58 -202', bark, 7);
       }
-      if (fruit) for (const [u, v] of [[-68,-197],[12,-290],[69,-165],[-18,-145]]) item(u, v, .5);
+      for (let i = 0; i < 24; i++) {
+        oval(rand() * 160 - 80, -285 + rand() * 165, 5, 12, silver ? '#ffffffbb' : '#ecf89255', rand() * 2 - 1);
+      }
+      if (silver) for (const [u, v] of [[-54,-243],[24,-296],[80,-156]]) star(u, v, .31, 'white');
+      if (kind === 'fruitPair') for (const x of [-32, 32]) item(x, -236, .56, 'りんご');
+      if (kind === 'tree') for (const [u, v] of [[-68,-197],[12,-290],[69,-165],[-18,-145]]) item(u, v, .5);
     });
   }
 
@@ -354,23 +368,34 @@ export function paint(canvas, scene, character, page = 0) {
     oval(520, 145, 15, 18, '#efd49e');
   }
   function bird(perched) {
-    path('M-45 0 L-109 -26 L-91 14 L-30 24Z', navy);
-    oval(-13, 0, 63, 42, '#2e8aba');
-    oval(27, 5, 31, 30, '#ffd568');
-    oval(43, -29, 33, 33, '#2e8aba');
+    const white = effect === 'whiteBird';
+    const feathers = white ? 'white' : '#2e8aba', wing = white ? '#d2dfee' : navy;
+    path('M-45 0 L-109 -26 L-91 14 L-30 24Z', wing);
+    if (white) {
+      // Outline white feathers against clouds.
+      oval(-13, 0, 67, 46, '#7792a5');
+      oval(27, 5, 35, 34, '#7792a5');
+      oval(43, -29, 37, 37, '#7792a5');
+    }
+    oval(-13, 0, 63, 42, feathers);
+    oval(27, 5, 31, 30, white ? '#f4f8ff' : '#ffd568');
+    oval(43, -29, 33, 33, feathers);
     path('M70 -39 L101 -25 L69 -18Z', gold);
     oval(52, -39, 5, 7, ink);
-    if (perched) oval(-32, 3, 31, 17, navy, -.22);
-    else oval(-34, -31, 28, 57, navy, -.72);
+    if (perched) oval(-32, 3, 31, 17, wing, -.22);
+    else oval(-34, -31, 28, 57, wing, -.72);
     for (const x of [-11, 7]) path('M' + x + ' 37 v12 h8', ink, 4);
   }
-  if (effect === 'bird') at(470, 166, .94, -.13, () => bird(false));
+  if (effect === 'bird' || effect === 'whiteBird') at(470, 166, .94, -.13, () => bird(false));
   if (effect === 'chick') {
     oval(480, 594, 76, 27, '#a88a73');
     at(480, 541, .62, 0, () => bird(true));
   }
   if (effect === 'cloud') cloud(466, 152, 1.36);
-  if (effect === 'oak') tree(489, 541, 1.46, '#3c9352');
+  if (['oak', 'silverOak', 'snowOak', 'fruitPair', 'tree'].includes(effect)) {
+    const tint = effect === 'silverOak' ? '#b9c9da' : effect === 'snowOak' ? '#fffdfa' : '#3c9352';
+    tree(489, 541, 1.46, tint, effect);
+  }
   if (effect === 'path') path('M478 475 Q650 520 372 720 H648 Q687 523 500 475Z', '#e4b673');
   if (effect === 'stream') {
     path('M0 629 Q260 591 480 637 T960 618 V720 H0Z', '#4eb5ce');
@@ -415,7 +440,6 @@ export function paint(canvas, scene, character, page = 0) {
     });
   }
   if (effect === 'snow') for (let i = 0; i < 38; i++) oval(rand() * 960, rand() * 600, 9, 9, cream);
-  if (effect === 'tree') tree(489, 541, 1.46, '#3c9352', true);
 
   if (sky && line.includes('まど')) {
     oval(478, 136, 97, 97, cream);
@@ -468,6 +492,13 @@ export function paint(canvas, scene, character, page = 0) {
     for (let i = 0; i < 9; i++) at(486 + Math.sin(i) * 30, 683 - i * 26, 1 - i * .06, .25 * Math.cos(i), () => {
       oval(0, 0, 12, 10, '#986040');
       for (const x of [-11, 0, 11]) oval(x, -12, 4, 5, '#986040');
+    });
+  }
+  if (effect === 'treeShadow') {
+    // Project the same crown and trunk seen on the following page onto the ground.
+    at(480, 477, 1, 0, () => {
+      c.scale(1, -.6);
+      tree(0, 0, 1, '#443951', effect);
     });
   }
   if (effect === 'shadow') {
@@ -589,6 +620,17 @@ export function paint(canvas, scene, character, page = 0) {
         });
       }
       oval(0, 16, 5, 3.5, shadow);
+      if (scene.glasses || effect === 'glasses') {
+        path(`M${-spacing + 23} 0 Q0 -8 ${spacing - 23} 0`, navy, 5);
+        for (const d of [-1, 1]) at(d * spacing, 0, 1, 0, () => {
+          path(`M${d * 23} -4 L${d * (w - spacing)} -10`, navy, 5);
+          oval(0, 0, 24, 22, '#98eaff38');
+          c.strokeStyle = navy;
+          c.lineWidth = 5;
+          c.stroke();
+          path('M-16 -6 L-10 -13', 'white', 3);
+        });
+      }
       at(0, mouth, 1, 0, () => {
         c.scale(features.smile / 17, 1);
         if (surprised) oval(0, 4, 9, 11, ink);
@@ -664,7 +706,37 @@ export function paint(canvas, scene, character, page = 0) {
       item(480 + d * 15, 552, .41, 'りんご');
     }
   }
-  if (effect === 'seed' && /たね/.test(line) && !line.includes('めを')) {
+  function seedGrain(x, y, angle) {
+    oval(x, y, 16, 25, '#96582c', angle);
+    oval(x - 4, y - 4, 5, 12, '#f6c586', angle);
+  }
+  if (effect === 'seedStar') {
+    // The previous page cut the apple across its middle.
+    at(480, 508, 1, 0, () => {
+      oval(0, 0, 109, 105, red);
+      oval(0, 0, 100, 96, cream);
+      star(0, 0, 1.55, '#edbd77', 0);
+      for (let i = 0; i < 5; i++) {
+        seedGrain(0, -46, 0);
+        c.rotate(tau / 5);
+      }
+    });
+  } else if (effect === 'hangingSeed') {
+    path('M480 541 V414', ink, 4);
+    for (let i = -5; i <= 5; i++) at(480, 439, 1, i * .29, () => {
+      path('M0 0 V-62', 'white', 4);
+      oval(0, -62, 5, 14, cream);
+    });
+    seedGrain(480, 546, 0);
+  } else if (effect === 'leafSeed') {
+    path('M390 506 Q474 451 570 530 Q490 645 390 506', green);
+    path('M390 506 Q463 571 570 530 Q491 647 390 506', leaf);
+    seedGrain(480, 529, .6);
+  } else if (effect === 'singleSeed' || scene.seedCount === 1) {
+    seedGrain(480, 546, .6);
+  } else if (scene.seedCount === 5) {
+    for (const x of [396, 438, 480, 522, 564]) seedGrain(x, 546, .6);
+  } else if (effect === 'seed' && /たね/.test(line) && !line.includes('めを')) {
     for (const x of [445, 486, 527]) {
       oval(x, 546, 19, 28, '#96582c', .6);
       oval(x - 4, 542, 6, 14, '#f6c586', .6);

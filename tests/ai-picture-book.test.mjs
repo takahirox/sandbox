@@ -806,6 +806,86 @@ test('the tower reads one and the blue flower stays visible in and above the wat
   assert.deepEqual(result, { one: true, blue: true });
 });
 
+test('the shipped stories keep counts, colors and subjects across consecutive pages', async () => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  const pages = seed => generateBook(model, [], stream(seed)).pages;
+  const singles = Array.from({ length: 64 }, (_, i) => pages(i + 1)).flat()
+    .filter(p => p.line.includes('たねが　ひとつ'));
+  assert.equal(singles.length, 9);
+  for (const p of singles) {
+    assert.equal(p.seedCount, 1);
+    assert.equal(p.effect, p.line.includes('このは') ? 'leafSeed' : 'hangingSeed');
+  }
+  assert.equal(pages(1)[15].seedCount, 1);
+  const apple = pages(68);
+  assert.match(apple[6].line, /おほしさま.*たねが　いつつ/);
+  assert.deepEqual(apple.slice(6, 9).map(p => p.seedCount), [5, 5, 1]);
+  const tree = pages(9);
+  assert.match(tree[15].line, /えだの　あいだに　ふたつの　あかい　み/);
+  assert.equal(tree[14].prop, 'りんご');
+  assert.ok(tree.slice(15).every(p => p.effect === 'fruitPair'));
+  for (const [seed, index, words, effect] of [
+    [7, 15, /しろい　とり/, 'whiteBird'], [44, 13, /ぎんいろの　き/, 'silverOak'],
+  ]) {
+    const pair = pages(seed).slice(index, index + 2);
+    assert.match(pair[0].line, words);
+    assert.deepEqual(pair.map(p => p.effect), [effect, effect]);
+  }
+  assert.equal(pages(475).find(p => p.line.includes('まっしろな　き')).effect, 'snowOak');
+  assert.deepEqual(pages(14).slice(11, 13).map(p => p.effect), ['treeShadow', 'oak']);
+  const glasses = pages(19);
+  assert.match(glasses[0].line, /かけた　めがね/);
+  assert.equal(glasses[0].prop, null);
+  assert.ok(glasses.every(p => p.glasses));
+  assert.equal(pages(1)[3].prop, 'かがみ');
+});
+
+test('counted objects, colors, tree silhouette and worn glasses reach the canvas', async t => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  const scenes = [[1, 15], [10, 14], [68, 7], [9, 16], [7, 16], [44, 14], [14, 12], [19, 1]]
+    .map(([seed, n]) => [generateBook(model, [], stream(seed)).pages[n - 1], n - 1]);
+  const { page } = await open(t);
+  const result = await page.evaluate(async scenes => {
+    const { paint } = await import('./art.mjs');
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const draw = i => paint(canvas, scenes[i][0], null, scenes[i][1]);
+    // Allow for the paper grain. Probe the foreground independently of the cue names.
+    function pixels(x, y, width, height, rgb) {
+      const data = ctx.getImageData(x, y, width, height).data;
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (rgb.every((v, j) => Math.abs(data[i + j] - v) < 17)) count++;
+      }
+      return count;
+    }
+    const grain = [150, 88, 44], red = [231, 74, 49], navy = [37, 71, 88];
+    const singles = [0, 1].every(i => {
+      draw(i);
+      const area = pixels(400, 495, 160, 90, grain);
+      return area > 800 && area < 1300;
+    });
+    draw(2);
+    const star = [[480, 462], [524, 494], [507, 545], [453, 545], [436, 494]]
+      .every(([x, y]) => pixels(x - 12, y - 12, 24, 24, grain) > 300)
+      && pixels(470, 498, 20, 20, grain) === 0;
+    draw(3);
+    const fruit = [442, 536].every(x => pixels(x - 25, 170, 50, 50, red) > 1800)
+      && [381, 597].every(x => pixels(x - 15, 170, 30, 50, [121, 83, 62]) > 550);
+    draw(4);
+    const bird = pixels(465, 123, 65, 65, [255, 255, 255]) > 2000;
+    draw(5);
+    const silver = pixels(400, 105, 180, 130, [185, 201, 218]) > 16000;
+    draw(6);
+    const shade = [68, 57, 81];
+    const tree = pixels(470, 480, 20, 40, shade) > 650 && pixels(375, 570, 210, 55, shade) > 9500;
+    draw(7);
+    const glasses = [275, 345].every(x => pixels(x - 15, 324, 30, 10, navy) > 100);
+    return { singles, star, fruit, bird, silver, tree, glasses };
+  }, scenes);
+  assert.deepEqual(result, { singles: true, star: true, fruit: true, bird: true, silver: true, tree: true, glasses: true });
+});
+
 test('all scene cues render distinctly on a fixed stage and fit the saved JPEG limit', async t => {
   const { page } = await open(t);
   const result = await page.evaluate(async ({ places, props, effects }) => {
