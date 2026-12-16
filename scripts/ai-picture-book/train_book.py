@@ -1,18 +1,12 @@
-"""Train a Japanese next-token GRU over whole, variable-length books."""
+"""Historical v3 baseline. See train_events.py for the shipped model."""
 import random
 import sys
 from collections import Counter
 from pathlib import Path
 
-import torch
-from torch import nn
-from torch.nn import functional as F
-
 from teacher import CLUES, COMPLICATIONS, DEVELOPMENTS, PREMISES, RESOLUTIONS
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "kids-ai-quiz"))
-from train import LanguageModel, encode, export  # QGR1
 
 
 def branches(source):
@@ -60,6 +54,12 @@ def corpus():
 
 
 if __name__ == "__main__":
+    import torch
+    from torch import nn
+    from torch.nn import functional as F
+    sys.path.insert(0, str(HERE.parent / "kids-ai-quiz"))
+    from train import LanguageModel, encode, export  # QGR1
+
     torch.manual_seed(86)
     torch.set_num_threads(4)
     rows = corpus()

@@ -5,7 +5,9 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { stream } from './sample.mjs';
 
-for (const root of process.argv.length > 2 ? process.argv.slice(2) : ['.']) {
+const json = process.argv.includes('--json');
+const roots = process.argv.slice(2).filter(arg => arg !== '--json');
+for (const root of roots.length ? roots : ['.']) {
   const { modelURL, loadModel } = await import(pathToFileURL(resolve(root, 'projects/ai-picture-book/model.mjs')));
   const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
   const books = [];
@@ -13,14 +15,20 @@ for (const root of process.argv.length > 2 ? process.argv.slice(2) : ['.']) {
   for (let seed = 1; seed <= 64; seed++) {
     const random = stream(seed);
     let book;
+    const before = attempts;
     for (let i = 0; i < 5 && !book; i++) {
       attempts++;
       book = model.generate(random);
     }
     if (book) books.push(book);
+    if (json) {
+      console.log(JSON.stringify({ seed, attempts: attempts - before, book: book || null }));
+      continue;
+    }
     console.log(seed, book?.title || '-', book?.pages.map(p =>
       p.line.replaceAll('$H', 'そら') + '[' + p.place + '/' + p.pose + '/' + (p.effect === 'item' ? p.prop : p.effect) + ']').join(' ') || 'failed');
   }
+  if (json) continue;
   const pages = books.flatMap(b => b.pages);
   const count = fn => new Set(books.map(fn)).size;
   const beats = b => b.pages.map(p => p.effect);

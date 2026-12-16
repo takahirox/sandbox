@@ -6,10 +6,10 @@ import { previewServer } from '../scripts/capture_screenshots.mjs';
 import { prepare, portraitFile, stream } from '../scripts/ai-picture-book/sample.mjs';
 import { effects, generateBook, loadModel, modelByteLimit, modelURL, parse, places, props } from '../projects/ai-picture-book/model.mjs';
 
-test('real int8 model varies openings, actions and endings within the reading bounds', async () => {
+test('real event model varies openings, actions and endings within the reading bounds', async () => {
   const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
   // Boundary draws of the shipped model, with no history or target length.
-  for (const [draw, count] of [[75, 16], [105, 24]]) {
+  for (const [draw, count] of [[4, 16], [1, 24]]) {
     const book = model.generate(stream(draw));
     assert.equal(book.pages.length, count);
     assert.match(book.pages.at(-1).line, /。$/u);
@@ -42,6 +42,25 @@ test('real int8 model varies openings, actions and endings within the reading bo
   }
   assert.ok(lengths.size >= 4 && [...lengths].some(n => n % 2));
   assert.ok(openings.size >= 20 && actions.size >= 20 && endings.size >= 6 && texts.size >= 55);
+});
+
+test('all v4 goals can finish and repeated goals have distinct event paths', async () => {
+  const bytes = await readFile(modelURL);
+  const model = loadModel(Uint8Array.from(bytes).buffer);
+  const { goals } = JSON.parse(bytes.subarray(4));
+  const routes = new Map();
+  let retries = 0;
+  for (let seed = 1; seed <= 1024; seed++) {
+    const book = generateBook(model, [], stream(seed));
+    assert.ok(book, 'failed seed ' + seed);
+    assert.ok(book.pages.every(p => p.friend === book.friend && p.line.length <= 52));
+    retries += book.attempts - 1;
+    if (!routes.has(book.title)) routes.set(book.title, new Set());
+    routes.get(book.title).add(book.pages.slice(2, -2).map(p => p.effect).join());
+  }
+  assert.equal(routes.size, goals.length);
+  assert.ok([...routes.values()].every(paths => paths.size >= 2));
+  assert.ok(retries < 10);
 });
 
 test('sampling retries an invalid proposal, then fails closed after five attempts', () => {
@@ -96,12 +115,12 @@ async function open(t, init, model) {
     const file = url.pathname.slice(root.length);
     if (url.origin !== preview.origin || !url.pathname.startsWith(root) || url.search
         || !['', 'app.mjs', 'shelf.mjs', 'portrait.mjs', 'character.mjs', 'art.mjs', 'style.css',
-          'limits.mjs', 'model.mjs', 'worker.mjs', 'story-v3.bin', 'narration.mjs'].includes(file) || req.method() !== 'GET') {
+          'limits.mjs', 'model.mjs', 'worker.mjs', 'story-v4.bin', 'narration.mjs'].includes(file) || req.method() !== 'GET') {
       errors.push('unexpected network request');
       return route.abort();
     }
     paths.push(file);
-    if (model && file === 'story-v3.bin') return model(route);
+    if (model && file === 'story-v4.bin') return model(route);
     if (file === 'worker.mjs') {
       // Fix only the worker's random stream, still running the real trained weights.
       const response = await route.fetch();
@@ -370,7 +389,7 @@ test('local portrait, literal name, turns, rotation, atomic save, reload without
   await page.click('#prev');
   await page.click('#save');
   await page.getByText('ほぞんずみ').waitFor();
-  assert.equal(paths.filter(path => path === 'story-v3.bin').length, 1);
+  assert.equal(paths.filter(path => path === 'story-v4.bin').length, 1);
   const savedKeys = await page.evaluate(async () => {
     const shelf = await import('./shelf.mjs');
     const [cover] = await shelf.list();
@@ -386,7 +405,7 @@ test('local portrait, literal name, turns, rotation, atomic save, reload without
   await page.click('.cover');
   assert.deepEqual(await snapshot(page), first);
   assert.ok(await page.isDisabled('#save'));
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v3.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v4.bin'));
   await page.click('#library');
   page.once('dialog', d => d.dismiss());
   await page.click('.remove');
@@ -625,7 +644,7 @@ test('a full shelf lets the reader free space and explicitly save the same illus
   await page.click('#library');
   await page.getByRole('button', { name: title, exact: true }).click();
   await narrateAll(page, original.map(([line]) => line));
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v3.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v4.bin'));
 });
 
 test('denied camera, bad file and canceled decode allow local recovery', async t => {
@@ -843,5 +862,5 @@ test('a pre-illustration shelf book opens byte-for-byte without portrait or stor
     new Uint8Array(await window.images.get(image.src).arrayBuffer()));
   assert.ok(oldImage.equals(bytes));
   assert.equal(await page.textContent('article p'), 'もり');
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v3.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v4.bin'));
 });
