@@ -349,6 +349,9 @@ export function hasNarrativeConflict(words) {
     // Match whole tokens so that e.g. 生きた and 行きたい remain possible.
     if (/^(?:た|て|たり|たら|ない)$/.test(next)
         && /^(?:いき|行き|帰り|走り|作り|なり|歩き|聞き|書き|遊び|飛び|読み|泳ぎ|持ち|思い|笑い|歌い|驚き|喜び|呼び)$/.test(word)) return true;
+    // An adjective takes くて or くなっていて, not the progressive くていて.
+    if (word.endsWith('く') && next === 'て' && words[i + 2] === 'い'
+        && /^(?:て|た|まし|ます)$/.test(words[i + 3])) return true;
 
     if (word === '「') {
       subject = previousSubject = undefined;
@@ -388,14 +391,16 @@ export function hasNarrativeConflict(words) {
       previousSubject = subject;
       subject = undefined;
     }
-    if (word === 'が' || word === 'は') subject = words[i - 1];
+    // In ましたが the が joins clauses and does not name a new subject.
+    if (word === 'は' || (word === 'が' && words[i - 1] !== 'た')) subject = words[i - 1];
     if (word === 'を' && subject && subject === words[i - 1] && /^助け/.test(next)) return true;
     // そこで、近くにいる… can introduce an interlocutor in the next
     // sentence. A new explicit subject takes precedence over the last one.
     if (word === '$H' && (subject ?? previousSubject) === word) {
       const interaction = words.slice(i + 1, i + 5).join('');
+      const location = words.slice(Math.max(0, i - 5), i).join('');
+      if (subject && /通りかかった$/.test(location) && /^[がは](?:声をかけ|話しかけ)/.test(interaction)) return true;
       if (/^(?:に(?:声をかけ|話しかけ|近づ|出会|会い)|と(?:出会|一緒)|を(?:呼び|誘))/.test(interaction)) {
-        const location = words.slice(Math.max(0, i - 4), i).join('');
         if (subject || /(?:近く|そば)に(?:いる|いた)$/.test(location)) return true;
       }
     }
@@ -480,6 +485,140 @@ export function hasRepeatedAction(words) {
   return false;
 }
 
+// Pair an intention or problem with a later development. Only narration
+// can supply the outcome. A second wish or an offer in dialogue cannot.
+const developments = [
+  [/^(?:探し(?:たい|に|始め|まし)|探す(?:ことに|決心)|探そう|なくし|落とし|見つからな|見つかりません)/, /^見つ(?:け|かり|かっ)$/],
+  [/^(?:作りたい|作ろう|作る(?:ことに|ため))/, /^(?:作[りっ]|でき|完成|出来上が[りっ])$/],
+  [/^(?:飛びたい|飛ぼう|飛ぶことに)/, /^飛(?:び|ん|べ|び立[ちっ]|び回[りっ])$/],
+  [/^(?:帰りた[いく]|戻りた[いく]|迷子にな|道に迷)/, /^(?:帰|戻)[りっれ]$/],
+  [/^(?:助けて[！。」]|助けよう|助ける(?:ことに|ため))/, /^(?:助け|助かっ|救[いっ]|元気)$/],
+  [/^(?:知りた[いく]|教えて(?:あげる|ほしい|[！。」])|知っているよ)/, /^(?:知[りっ]|教え|教わ[っり]|分か[りっ]|わか[りっ])$/],
+  [/^(?:歌いたい|歌おう|歌うことに)/, /^歌[いっえ]$/],
+];
+
+function narratedPast(words, i) {
+  // Match whole auxiliaries so たい and たく never count as た.
+  if (words[i] === '完成' && words[i + 1] === 'し') i++;
+  if (words[i] === '元気') {
+    if (words[i + 1] !== 'に' || !/^な[っり]$/.test(words[i + 2])) return false;
+    i += 2;
+  }
+  if (/^[てで]$/.test(words[i + 1]) && /^(?:くれ|しまい|しまっ|い)$/.test(words[i + 2])) i += 2;
+  return /^(?:た|だ|まし)$/.test(words[i + 1]);
+}
+
+export function developmentScore(words) {
+  const done = new Set(), begun = new Set();
+  const pending = new Map(), sources = new Map();
+  const reading = new Set(), gone = new Map(), found = new Map(), returned = new Set();
+  let resolved = false, quoted = false, friends = false;
+  let speaker, recipient, place, destination;
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i], particle = words[i - 1], noun = words[i - 2];
+    const object = particle === 'を' ? noun : undefined;
+    const subject = /^[はが]$/.test(particle) ? noun : undefined;
+    if (word === '「') quoted = true;
+    if (word === '」') quoted = false;
+    if (!quoted && (word === '。' || word === '」')) place = speaker = recipient = undefined;
+    const phrase = words.slice(i, i + 7).join('');
+    const past = !quoted && narratedPast(words, i);
+    for (const [goal, outcome] of developments) {
+      if (goal.test(phrase)) {
+        pending.set(goal, object);
+      } else if (past && pending.has(goal) && outcome.test(word)) {
+        const target = pending.get(goal);
+        const result = object ?? subject;
+        if (target && result && target !== result && !/^(?:私|僕|それ|これ)$/.test(target)
+            && !/^(?:それ|これ)$/.test(result)) continue;
+        pending.delete(goal);
+        resolved = true;
+      }
+    }
+
+    // Track an intended destination through to arrival. An intermediate
+    // stop is possible, but travelling in the opposite time direction is suspect.
+    if (word === 'に' || word === 'へ') {
+      const to = particle === '世界' && noun === 'の' ? words[i - 3] : particle;
+      if (to !== '一緒' && /^[にへ]行(?:きたい|けるかも|こう|くことに)/.test(phrase)) destination = to;
+      if (destination && !quoted && /^[にへ](?:着[いき]|行[きっ]|たどり着|飛び立)/.test(phrase)
+          && narratedPast(words, i + 1)) {
+        if (destination === to) {
+          resolved = true;
+          destination = undefined;
+        } else if (/^(?:過去未来|未来過去)$/.test(destination + to)) return -2;
+      }
+    }
+    // A warning can appear in dialogue after the event has already happened.
+    if (subject && gone.get(subject) === word && /^(?:ちゃう|そう|てしまう)/.test(phrase.slice(word.length))) return -2;
+    if (friends && /^友達にな(?:ろう|りたい)/.test(phrase)) return -2;
+    if (quoted) {
+      if (speaker && object && /^知っている/.test(phrase)) sources.set(object, speaker);
+      continue;
+    }
+
+    // Remember both parties to an exchange, including plural tags such
+    // as 星たちが子に「…」. Asking the source to explain is fine.
+    const actor = particle === 'たち' ? noun : particle;
+    if (/^[はが]$/.test(word)) speaker = actor;
+    if (word === 'に') recipient = actor;
+    if (recipient && object && sources.get(object) === recipient && /^教え(?:たい|よう|まし|た。)/.test(phrase)) return -2;
+
+    if (/^(?:また|再び|翌日|別|新しい|もう一度)$/.test(word)) {
+      done.clear();
+      begun.clear();
+      friends = false;
+      reading.clear();
+      found.clear();
+      returned.clear();
+      gone.clear();
+    }
+    // Compare verb stems across inflections. An action can be complete
+    // even in a noun modifier (描いた絵) or begun without a direct object.
+    const stem = word.match(/^([一-龥]+)[ぁ-ん]$/u)?.[1];
+    if (stem) {
+      const key = stem + ':' + (object ?? '');
+      const next = words[i + 1];
+      if (next === '始め' && narratedPast(words, i + 1)) begun.add(key);
+      if (past) done.add(key);
+      const ending = phrase.slice(word.length);
+      if (done.has(key) && ending.startsWith('のを楽しみ')) return -2;
+      if (ending.startsWith('ことに') && (begun.has(key)
+          || (object && words[i - 3] === 'た' && words[i - 4]?.slice(0, -1) === stem))) return -2;
+    }
+
+    if (word === 'で') place = particle === '中' && noun === 'の' ? words[i - 3] : particle;
+    if (!past) continue;
+    if (noun === '友達' && particle === 'に' && /^な[りっ]$/.test(word)) {
+      if (friends) return -2;
+      friends = true;
+    }
+    if (subject) {
+      if (/^(?:溶け|消え|壊れ|倒れ)$/.test(word)) gone.set(subject, word);
+      if (/^(?:現れ|戻っ|直っ|戻り|起き上がっ)$/.test(word)) gone.delete(subject);
+    }
+    if (object) {
+      if (/^読[んみ]$/.test(word)) reading.add(object);
+      if (word === '閉じ') reading.delete(object);
+      if (/^開[きけい]$/.test(word) && reading.has(object)) return -2;
+      if (place && word === '見つけ') found.set(object, place);
+    }
+    // XをYに戻す presupposes displacement. Carrying a different item
+    // elsewhere does not move X, and a second return needs a new move.
+    const item = /^[にへ]$/.test(particle) && words[i - 3] === 'を' ? words[i - 4] : object;
+    if (item && /^(?:運[びん]|拾[いっ]|持ち帰[りっ]|連れ)$/.test(word)) {
+      found.delete(item);
+      returned.delete(item);
+    }
+    if (item && word === '戻し') {
+      if (returned.has(item) || found.get(item) === noun) return -2;
+      returned.add(item);
+    }
+  }
+  if (pending.size || destination) return -.9;
+  return resolved ? .65 : 0;
+}
+
 function sampler(vocab, step, copies) {
   const topics = new Set(('星 花 雪 風 海 帽子 月 雨 雲 鳥 手紙 船 種 影 本 風船 時計 歌 パン 鈴 ' +
     '木 森 空 魚 光 山 川 雪だるま 太陽 波 貝 小鳥 虹 池 鏡 りんご 電車 太鼓').split(' '));
@@ -522,11 +661,12 @@ function sampler(vocab, step, copies) {
     const circular = words.some((word, i) => motifs.has(word)
       && /^(?:の[中上下]|に)/.test(words.slice(i + 1, i + 3).join(''))
       && words.slice(i + 2, i + 8).join('').split(/[。「」]/)[0].includes(word));
-    const lateTurn = /(?:しかし|でも|突然|ある日)[^。]*。(?:[^。]*。)?$/.test(surface);
+    const lateTurn = /(?:しかし|でも|突然|ある日)[^。]*。(?:[^。]*。)?$/.test(surface)
+      || /こと(?:にし|に決め|を決め)(?:まし)?た。$/.test(surface);
     // Give average surprise more weight than a single incidental callback.
     // Center it at 0.65 nats per token to keep the existing score scale.
-    return .55 * Number(callback) + .35 * Number(ids.includes(motif)) + .45 * Number(cast)
-      + .35 * Number(focused) + .45 * Number(surface.includes('「'))
+    return developmentScore(words) + .5 * Number(callback) + .35 * Number(ids.includes(motif)) + .45 * Number(cast)
+      + .3 * Number(focused) + .45 * Number(surface.includes('「'))
       + 4 * (.65 - meanCost) - Math.max(0, ids.length - 125) / 85
       - 1.2 * Number(repeated) - .65 * Number(summary) - Number(lateArrival) - Number(fragmented)
       - Number(circular) - .6 * Number(lateTurn);

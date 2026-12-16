@@ -4,7 +4,7 @@ import { after, before, test } from 'node:test';
 import { chromium } from '../workers/persistent-counter/node_modules/playwright/index.mjs';
 import { previewServer } from '../scripts/capture_screenshots.mjs';
 import { prepare, portraitFile, stream } from '../scripts/ai-picture-book/sample.mjs';
-import { effects, generateBook, hasNarrativeConflict, hasRepeatedAction, loadModel, modelByteLimit, modelURL, places, props } from '../projects/ai-picture-book/model.mjs';
+import { developmentScore, effects, generateBook, hasNarrativeConflict, hasRepeatedAction, loadModel, modelByteLimit, modelURL, places, props } from '../projects/ai-picture-book/model.mjs';
 
 // Spaces mark model word boundaries, including particles and auxiliaries.
 const conflict = text => hasNarrativeConflict(text.split(' '));
@@ -42,6 +42,8 @@ test('calling to someone nearby needs a second participant', () => {
   assert.ok(!conflict('$H は びっくり し た 。 ' + call.replace('$H', '$F')));
   assert.ok(conflict('$H は 近く に い た $H に 話しかけ た 。'));
   assert.ok(conflict('$H は $H に 近づい た 。'));
+  assert.ok(conflict('$H は 困っ た が 、 そこ に 通り かかっ た $H が 声 を かけ た 。'));
+  assert.ok(!conflict('$F は 困っ た が 、 そこ に 通り かかっ た $H が 声 を かけ た 。'));
   assert.ok(!conflict('$H は 走っ た 。 近く に いる $H に $F が 声 を かけ た 。'));
   assert.ok(!conflict('$H は 近く に い た 。 $F は $H に 話しかけ た 。'));
   assert.ok(!conflict('$H は 走っ た 。 $F は 近く に いる $H に 声 を かけ た 。'));
@@ -131,14 +133,84 @@ test('ranking allows quoted echoes, changes of actor or object, plans and restar
   ]) assert.ok(!hasRepeatedAction(text.split(' ')), text);
 });
 
-test('short action loops lose early acceptance and the final comparison on the shipped model', async () => {
+test('inflection checks distinguish a malformed past from a wish or a different verb', () => {
+  assert.ok(conflict('空 へ 飛ん で いき た 。'));
+  assert.ok(conflict('海 に 行き た 。'));
+  assert.ok(!conflict('空 へ 飛ん で いっ た 。'));
+  assert.ok(!conflict('海 に 行き たい 。 空 へ 飛ん で いき まし た 。'));
+  assert.ok(!conflict('長く 生き た 。'));
+  assert.ok(conflict('空 は 赤く て い て 、'));
+  assert.ok(!conflict('空 は 赤く て 美しかっ た 。'));
+  assert.ok(!conflict('空 は 赤く なっ て い て 、'));
+});
+
+const development = text => developmentScore(text.split(' '));
+
+test('an intention needs a subsequent narrated result involving the right object', () => {
+  const plan = '船 を 作る こと に し た 。 ';
+  assert.ok(development(plan + '船 が 完成 し た 。') > 0);
+  for (const ending of ['「 船 が でき た 。 」', '家 を 作っ た 。', '船 を 作り たい 。', '船 を 作れ なかっ た 。']) {
+    assert.ok(development(plan + ending) < 0, ending);
+  }
+  assert.ok(development('石 を 見つけ た 。 石 を 探し 始め た 。') < 0);
+  assert.ok(development('「 私 を 助け て ！ 」 と 鳥 が 言っ た 。 $H は 鳥 を 助け た 。') > 0);
+  const rescue = '花 を 助ける ため に 水 を あげ た 。 ';
+  assert.ok(development(rescue + '花 は 元気 に なっ た 。') > 0);
+  assert.ok(development(rescue + '鳥 は 元気 に なっ た 。') < 0);
+  assert.ok(development('「 山 へ 行き たい 」 山 に 着い た 。') > 0);
+  assert.ok(development('「 未来 へ 行き たい 」 過去 の 世界 に 着い た 。') < 0);
+});
+
+test('ranking tracks changes to the same object across dialogue and intervening actions', () => {
+  const found = '池 の 中 で 石 を 見つけ た 。 ';
+  const restore = '石 を 池 に 戻し た 。 ';
+  assert.ok(development(found + restore) < 0);
+  assert.ok(development(found + '石 を 拾っ た 。 ' + restore) >= 0);
+  assert.ok(development(restore + '水 を 家 に 運ん だ 。 石 を 庭 に 戻し た 。') < 0);
+  assert.ok(development(restore + '石 を 家 に 運ん だ 。 ' + restore) >= 0);
+  const reading = '手紙 を 読ん で い た 。 「 すごい ！ 」 ';
+  assert.ok(development(reading + '手紙 を 開い た 。') < 0);
+  assert.ok(development(reading + '本 を 開い た 。') >= 0);
+  assert.ok(development(reading + '手紙 を 閉じ た 。 手紙 を 開い た 。') >= 0);
+  assert.ok(development('氷 が 溶け た 。 「 氷 が 溶け ちゃう ！ 」') < 0);
+  assert.ok(development('「 氷 が 溶け ちゃう ！ 」 氷 が 溶け た 。') >= 0);
+  assert.ok(development('友達 に なっ た 。 「 友達 に なろ う ！ 」') < 0);
+  assert.ok(development('友達 に なっ た 。 二 人 は 友達 に なり まし た 。') < 0);
+  assert.ok(development('「 友達 に なろ う ！ 」 友達 に なっ た 。') >= 0);
+});
+
+test('ranking distinguishes earlier actions from future plans across verb forms', () => {
+  assert.ok(development('描い た 絵 を 描く こと に し た 。') < 0);
+  assert.ok(development('描い た 絵 を 飾る こと に し た 。') >= 0);
+  assert.ok(development('踊り 始め た 。 踊る こと に し た 。') < 0);
+  assert.ok(development('踊り 始め た 。 翌日 、 踊る こと に し た 。') >= 0);
+  assert.ok(development('花 が 咲き まし た 。 花 が 咲く の を 楽しみ に し た 。') < 0);
+  assert.ok(development('花 が 咲く の を 楽しみ に し た 。 花 が 咲い た 。') >= 0);
+});
+
+test('an offer is not a revelation and the source should not become the pupil', () => {
+  const claim = '鳥 たち が $H に 「 道 を 知っ て いる よ 」 と 言っ た 。 ';
+  assert.ok(development(claim + '$H は 鳥 たち に 道 を 教え た 。') < 0);
+  assert.ok(development(claim + '鳥 たち は $H に 道 を 教え た 。') > 0);
+  const offer = '「 秘密 を 教え て あげる 」 ';
+  assert.ok(development(offer + '妖精 は 消え た 。') < 0);
+  assert.ok(development(offer + '妖精 は 秘密 を 教え て くれ た 。') > 0);
+});
+
+test('action loops and reversals lose early acceptance and the final comparison on the shipped model', async () => {
   const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  // Preserve the title history from 9411 even if that earlier draw changes.
+  // Replay the original title histories so earlier changes cannot hide a regression.
+  assert.equal(model.generate(stream(3085), [233, 388, 187, 185]), null);
   for (const [seed, recent, attempt, pattern] of [
     [8, [], 3, /貝殻を拾い上げ.*貝殻を拾い上げ/],
     [10, [], 4, /光を浴び.*光を浴び/],
     [32, [], 1, /森を守るために.*森を守ることに/],
     [9412, [331], 8, /影は消えたが.*影は消え/],
+    [3086, [214, 233, 388, 187, 185], 4, /魚を川に戻し.*魚を村に戻し/],
+    [3089, [185, 219, 223, 214, 233, 388], 5, /秘密を知っている.*秘密を教えたい/],
+    [3092, [230, 419, 179, 185, 219, 223], 1, /本を読んで.*本を開き/],
+    [9406, [187, 223, 243, 214, 291], 2, /溶けてしまい.*溶けちゃう/],
+    [2602, [230], 1, /過去に行ける.*未来の世界に着き/],
   ]) {
     const proposals = [];
     const winner = generateBook({ generate(...args) {
@@ -151,14 +223,6 @@ test('short action loops lose early acceptance and the final comparison on the s
     assert.ok(original.score < 2.6, `seed ${seed}`);
     assert.doesNotMatch(winner.surface, pattern);
   }
-});
-
-test('inflection checks distinguish a malformed past from a wish or a different verb', () => {
-  assert.ok(conflict('空 へ 飛ん で いき た 。'));
-  assert.ok(conflict('海 に 行き た 。'));
-  assert.ok(!conflict('空 へ 飛ん で いっ た 。'));
-  assert.ok(!conflict('海 に 行き たい 。 空 へ 飛ん で いき まし た 。'));
-  assert.ok(!conflict('長く 生き た 。'));
 });
 
 test('the four high-scoring review proposals are rejected even with the original cast and history', async () => {
