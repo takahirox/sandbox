@@ -6,17 +6,23 @@ import { pathToFileURL } from 'node:url';
 import { stream } from './sample.mjs';
 
 const json = process.argv.includes('--json');
-const roots = process.argv.slice(2).filter(arg => arg !== '--json');
+const session = process.argv.includes('--session');
+const roots = process.argv.slice(2).filter(arg => !['--json', '--session'].includes(arg));
 for (const root of roots.length ? roots : ['.']) {
-  const { modelURL, loadModel } = await import(pathToFileURL(resolve(root, 'projects/ai-picture-book/model.mjs')));
+  const { modelURL, loadModel, generateBook } = await import(pathToFileURL(resolve(root, 'projects/ai-picture-book/model.mjs')));
   const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
   const books = [];
   let attempts = 0;
-  for (let seed = 1; seed <= 64; seed++) {
+  const recent = [];
+  for (let seed = session ? 9401 : 1; seed <= (session ? 9406 : 64); seed++) {
     const random = stream(seed);
     let book;
     const before = attempts;
-    for (let i = 0; i < 5 && !book; i++) {
+    if (generateBook) {
+      book = generateBook(model, recent, random);
+      if (book && session) recent.unshift(book.titleId);
+      attempts += book?.attempts ?? 5;
+    } else for (let i = 0; i < 5 && !book; i++) {
       attempts++;
       book = model.generate(random);
     }

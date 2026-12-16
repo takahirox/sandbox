@@ -1,6 +1,6 @@
 import { generateBook, loadModel, modelURL, modelByteLimit } from './model.mjs';
 
-const expected = '210c08e9643e972bd1a127ec65686f000defc874ed3371cdccf95a4950f382d5';
+const expected = 'dc3834d045c30602e4654252d64ceb47df15433362244dd4a013a1637f84c379';
 
 self.onmessage = async ({ data: recent }) => {
   try {
@@ -14,7 +14,8 @@ self.onmessage = async ({ data: recent }) => {
     const ready = performance.now();
     const book = generateBook(model, recent);
     if (book) {
-      postMessage({ ...book, numericBytes: model.numericBytes,
+      const { title, titleId, friend, attempts, pages } = book;
+      postMessage({ title, titleId, friend, attempts, pages, numericBytes: model.numericBytes,
         initMs: ready - start, inferenceMs: performance.now() - ready });
       return;
     }
