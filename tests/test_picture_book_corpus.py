@@ -1,5 +1,6 @@
 """Fast, offline regression checks. Full source verification runs at training time."""
 import io
+import itertools
 import json
 from pathlib import Path
 import sys
@@ -78,8 +79,8 @@ class StoryCorpus(unittest.TestCase):
         self.assertEqual(sum(data['counts']['start'].values()), len(train))
         self.assertEqual(sum(data['counts']['end'].values()), len(train))
         self.assertEqual(lexicon(data['counts'], train), (data['goals'], data['edges']))
-        for _, _, _, pages in data['edges']:
-            for page in pages:
+        for _, _, _, *versions in data['edges']:
+            for page in itertools.chain.from_iterable(versions):
                 if 'とけいだい' in page:
                     self.assertTrue(page.startswith('clock:'), page)
         with self.assertRaises(ValueError):

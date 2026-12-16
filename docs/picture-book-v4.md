@@ -1,7 +1,7 @@
 # Japanese picture books from story events
 
 For [#88](https://github.com/takahirox/sandbox/issues/88), the [reader](ai-picture-book.md)
-now ships a **101,447-byte** statistical model. On the same 64 seeds as
+now ships a **102,700-byte** statistical model. On the same 64 seeds as
 [v3](picture-book-long.md), 64 books finished on the first try. None repeated a
 full training work. Of 2,016 pairs of generated books, none shared even half
 of the shorter book's distinct normalized 12-character passages. V3 had 76
@@ -137,8 +137,14 @@ from a work without memorizing its wording. No v3 teacher rows enter v4.
    the kite ride. The blue flower keeps its color through discovery,
    sniffing and reflection. The decoder keeps the seed count and the
    bird or tree color across consecutive views of the same subject.
+   The two openings marked `sprout` use the wording after `|` on the
+   first move from 種. Both versions have the same page count. In seed
+   281 the travelers ask a neighboring flower for directions. The sprout
+   blooms only after the child brings back the light.
    Separate cues show five seeds in a star, two fruits between branches
-   and the shadow of a tree. The child's glasses follow the portrait
+   and the shadow of a tree. Three ants wait on the bank and cross a
+   branch. A pond carp joins its kite in the sky on the last page.
+   The child's glasses follow the portrait
    throughout よるのめがね. These constraints cover annotated conflicts
    and cannot establish general story coherence. Both resolution pages
    use the specified location (defaulting to the opening) and, where required, daylight,
@@ -166,7 +172,7 @@ cache=$(mktemp -d)
 python3 scripts/ai-picture-book/corpus.py fetch "$cache"
 python3 scripts/ai-picture-book/train_events.py "$cache"
 shasum -a 256 projects/ai-picture-book/story-v4.bin
-# 3c08d3eba432e5a608fdcd7515662b2a2cf517ff3c4f7f6f5fe007db5159b87f
+# 1bca37bf80d5699d36286b4f5862ea90e65fcf2a9b5151344c4b3aa096e72b8f
 python3 -m unittest discover -s tests -v
 node --test tests/ai-picture-book.test.mjs
 node --test tests/gallery.test.mjs
@@ -205,9 +211,9 @@ compare the learned representation and repetition *between* generated books.
 | Characters per page including punctuation | 15–41 | 14–40 |
 | Pairs sharing ≥50% / ≥80% of 12-grams | 76 / 23 | 0 / 0 |
 | Maximum pair containment | 100% | 43.1% |
-| Shared single pages / distinct pages | 269 / 458 | 314 / 590 |
-| Shared two-page passages / distinct | 251 / 498 | 193 / 830 |
-| Shared four-page passages / distinct | 222 / 541 | 49 / 1,003 |
+| Shared single pages / distinct pages | 269 / 458 | 315 / 594 |
+| Shared two-page passages / distinct | 251 / 498 | 194 / 834 |
+| Shared four-page passages / distinct | 222 / 541 | 47 / 1,006 |
 | Shared six-page passages / distinct | 190 / 557 | 5 / 922 |
 | Classified middle pages / total | 1,009 / 1,009 | 991 / 991 |
 | Distinct middle sequences, all nine roles | 53 | 64 |
@@ -242,7 +248,7 @@ The training tokenizer's substring rules confuse はずみます with seeing,
 The paired audit now uses [whole-page annotations](../scripts/ai-picture-book/middle-pages.tsv)
 made by reading the generated Japanese from both versions. Exclude the
 first and last two pages, mask the speakers, remove spaces and strip
-optional leading connectives or encouragement. Each of the 735 distinct
+optional leading connectives or encouragement. Each of the 739 distinct
 texts gets one label for the main event. The audit requires an exact
 match and stops on missing, invalid or duplicate annotations. No model
 action tags, poses or title IDs enter these sequences.
@@ -327,7 +333,7 @@ decode and two frames. Gap is the longest animation-frame interval.
 | v4 3 | 19 | 2.4 | 0.7 | 9.2 | 319.3 | 366.4 | 22 | 17.3 |
 | v4 4 | 16 | 2.4 | 0.8 | 9.1 | 270.1 | 317.1 | 19 | 17.3 |
 
-Model bytes fell from 492,112 to 101,447 uncompressed. The timing and
+Model bytes fell from 492,112 to 102,700 uncompressed. The timing and
 memory measurements used the 101,352-byte export before the illustration
 cue updates. The learned counts stayed identical. A separate idle
 document loaded each model with GC before and after. CDP used JS heap

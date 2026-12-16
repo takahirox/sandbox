@@ -46,9 +46,14 @@ export function loadModel(buffer) {
     totals[key] = values.reduce((a, b) => a + b, 0);
   }
   const next = Object.fromEntries(Object.keys(cues).map(k => [k, []]));
+  const sproutMoves = [];
   for (const edge of edges) {
-    const [a, b, action, pages] = edge;
+    const [a, b, action, pages, sproutPages] = edge;
     if (!counts[a]?.[b] || !next[b] || !poses[action] || !Array.isArray(pages) || pages.length < 1 || pages.length > 3) throw Error('Unknown move');
+    if (a === '種') {
+      if (!Array.isArray(sproutPages) || sproutPages.length !== pages.length) throw Error('Invalid sprout move');
+      sproutMoves.push([a, b, action, sproutPages]);
+    }
     next[a].push(edge);
   }
   function p(key, word, prior, strength) {
@@ -65,6 +70,9 @@ export function loadModel(buffer) {
     });
     const [[start, end], title, place, [first, second, reminder, answer, last],
       ending = place, sky, excluded = []] = goals[titleId];
+    // The training motif 種 covers both stages. Only a sprout opening
+    // needs the alternate text, since paths never revisit a motif.
+    const startsSprouted = start === '種' && second.split(':').at(-2) === 'sprout';
     const friend = draw(random, friends, () => 1);
     const length = Number(draw(random, Object.keys(counts.length), k => counts.length[k]));
     if (!Number.isInteger(length) || length < 6 || length > 10) return null;
@@ -80,7 +88,8 @@ export function loadModel(buffer) {
       if (i === length) return a === end && pages >= minPages - 1 && pages <= maxPages;
       if (i < length - 1 && finishers.every(k => visited.has(k))) return false;
       const phase = Math.floor(3 * i / length);
-      const options = next[a].filter(([, b]) => !visited.has(b) && (b === end) === (i === length - 1)
+      const moves = i === 0 && startsSprouted ? sproutMoves : next[a];
+      const options = moves.filter(([, b]) => !visited.has(b) && (b === end) === (i === length - 1)
         && (i !== length - 2 || next[b].some(e => e[1] === end)));
       function score([, b, act, lines]) {
         const uni = p('*', b, 1 / 20, 1);
@@ -198,7 +207,7 @@ const friends = ['うさぎ', 'くま', 'ねこ', 'きつね', 'ぱんだ', 'た
 export const props = 'あおいはな おうかん かい かがみ すず たいこ たこ てがみ はな ぱん ふうせん ふで ふね ほし ほん ぼうし りんご'.split(' ');
 export const effects = ('bird whiteBird chick cloud moon oak silverOak snowOak path shine snow stream clock wave wind ' +
   'bubbles buns clear door fish fruitPair glasses halves meal notes rain rainbow seed singleSeed hangingSeed leafSeed ' +
-  'seedStar shadow treeShadow sleep snowman stars sunset tracks train tree').split(' ');
+  'seedStar sprout ants antBridge pondCarp carpKite carpLeap shadow treeShadow sleep snowman stars sunset tracks train tree').split(' ');
 
 // References are literal. The worker never sees the name or image.
 export function parse(fields, titleId) {

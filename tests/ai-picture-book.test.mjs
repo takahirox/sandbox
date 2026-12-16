@@ -63,6 +63,28 @@ test('all v4 goals can finish and repeated goals have distinct event paths', asy
   assert.ok(retries < 10);
 });
 
+test('an existing sprout stays a sprout until the light returns', async () => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  const pages = seed => generateBook(model, [], stream(seed)).pages;
+  // Cover every possible first move out of 種 with 光 reserved for the end.
+  for (const seed of [7, 35, 148, 218, 281, 346, 413, 589, 1876]) {
+    const story = pages(seed);
+    assert.ok(story.slice(0, 2).every(p => p.effect === 'sprout'));
+    assert.doesNotMatch(story.slice(2, 4).map(p => p.line).join(''), /たね|にょき|さきました/);
+  }
+  for (const seed of [346, 413]) {
+    assert.match(pages(seed)[2].line, /めの　ために　みずを　くみに/);
+  }
+  const tulip = pages(281);
+  assert.match(tulip[1].line, /さむくて/);
+  assert.match(tulip[2].line, /となりの　はな/);
+  assert.match(tulip.at(-2).line, /ひかりを　つちに/);
+  assert.deepEqual(tulip.filter(p => /さいた|さきました/.test(p.line)), [tulip.at(-1)]);
+  assert.match(tulip.at(-1).line, /ちゅうりっぷ/);
+  // A seed discovered later in a different story can still bloom.
+  assert.ok(pages(1).some(p => p.line.includes('ぱっと　はなが　さきました')));
+});
+
 test('the old friend predates the search and the chick needs the kite before it can fly', async () => {
   const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
   for (const seed of [64, 302]) {
@@ -884,6 +906,62 @@ test('counted objects, colors, tree silhouette and worn glasses reach the canvas
     return { singles, star, fruit, bird, silver, tree, glasses };
   }, scenes);
   assert.deepEqual(result, { singles: true, star: true, fruit: true, bird: true, silver: true, tree: true, glasses: true });
+});
+
+test('three ants cross the branch and only the last leap puts two carp in the sky', async t => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  function spreads(seed) {
+    const { pages } = generateBook(model, [], stream(seed));
+    return [0, 1, pages.length - 2, pages.length - 1].map(i => [pages[i], i]);
+  }
+  const ants = spreads(70), carp = spreads(69);
+  assert.match(ants[0][0].line, /さんびきの　あり/);
+  assert.match(carp[2][0].line, /こいの　かたちの　たこ/);
+  assert.match(carp[3][0].line, /そらに　にひき/);
+  const { page } = await open(t);
+  const result = await page.evaluate(async ({ ants, carp }) => {
+    const { paint } = await import('./art.mjs');
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const ink = [66, 47, 50];
+    function pixels(x, y, width, height, color) {
+      const data = ctx.getImageData(x, y, width, height).data;
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (color.every((v, j) => Math.abs(data[i + j] - v) <= 14)) count++;
+      }
+      return count;
+    }
+    const crossing = ants.map(([scene, i]) => {
+      paint(canvas, scene, null, i);
+      // Count separate silhouettes along the entire bank, including the bridge.
+      const bodies = [];
+      for (let x = 0; x < canvas.width; x += 4) {
+        if (pixels(x, 630, 4, 36, ink) < 20) continue;
+        if (!bodies.length || x - bodies.at(-1) > 8) bodies.push(x);
+        else bodies[bodies.length - 1] = x;
+      }
+      return [bodies.length, bodies[0] > 500, pixels(400, 678, 160, 8, [151, 83, 44]) > 1000];
+    });
+    const flight = carp.map(([scene, i]) => {
+      paint(canvas, scene, null, i);
+      // The kite has a blue body, forked tail and eye. Locate the real
+      // carp by its orange fin at the pond or in the sky above it.
+      const kite = pixels(408, 66, 180, 110, [23, 97, 173]) > 7000
+        && pixels(350, 82, 65, 110, [33, 172, 189]) > 2000
+        && pixels(531, 89, 22, 22, ink) > 200;
+      const fin = [255, 148, 57];
+      const pond = pixels(380, 440, 210, 270, fin);
+      const sky = pixels(380, 170, 210, 180, fin);
+      // Bound the total area to one set of fins and reject the old school of red fish.
+      const single = pond + sky > 2000 && pond + sky < 2500;
+      const extraFish = pixels(0, 0, 960, 180, [231, 74, 49]) > 1000;
+      return [kite, single && !extraFish, sky > 1500];
+    });
+    return { crossing, flight };
+  }, { ants, carp });
+  assert.deepEqual(result.crossing, [[3, false, false], [3, false, false], [3, false, true], [3, true, true]]);
+  assert.deepEqual(result.flight, [[false, true, false], [false, true, false], [true, true, false], [true, true, true]]);
 });
 
 test('all scene cues render distinctly on a fixed stage and fit the saved JPEG limit', async t => {
