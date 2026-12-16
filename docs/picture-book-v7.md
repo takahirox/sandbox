@@ -99,59 +99,95 @@ repeated token runs and rejects malformed or exact copied books using
 training versions. A collision can reject a valid book. The check
 precedes contextual reading corrections and pagination.
 
-Up to five proposals compete on use of the predicted detail, a returning
-noun, early companion presence, dialogue and average token surprise.
-A sufficiently strong proposal stops the search. The score cannot test
-causality. Only model weights, vocabulary and fingerprints ship. The
-worker receives recent title IDs and no name or portrait. The main
-thread handles literal name substitution, drawing, speech and storage.
+### Selecting a complete story
+
+The first v7 decoder always requested a companion, even though only
+3,036 of the 10,826 adaptation stories have that marker. The revised
+decoder samples the model's cast prediction along with the two nouns.
+This lets the child meet someone in the story without having to introduce
+an extra animal. Eight of the 64 independent draws use the companion
+marker. The illustrations can still include an animal when the prose
+doesn't mention one.
+
+Before ranking, the decoder checks explicit speakers on adjacent
+question and answer tags, some common verb inflections and the order of
+actions involving the same object. For example, it treats 船を作りました
+and 船が完成しました as two descriptions of completion. A decision to
+build the boat may precede completion. A spoken wish doesn't count as
+building it. A restart cue such as 再び allows another attempt. These
+checks can miss an implied subject or reject two separate objects with
+the same noun.
+
+The score gives more weight to fluent continuations and a sustained
+topic. It discounts repeated clauses, a companion arriving twice,
+fragmented kana and turns introduced right at the end. I dropped the
+bonus for words like しかし, which could reward a disconnected turn.
+Lowering prose temperature alone still produced contradictions. Allowing
+eight attempts instead of five helped when the early draws were weak.
+The first proposal reaching 2.6 wins. Otherwise the decoder keeps the
+best surviving proposal. None of these checks add or rewrite text.
+
+The weights and 15-second deadline for generating the whole book are
+unchanged. The worker receives recent title IDs and no name or portrait.
+The main thread handles name substitution, drawing, speech and storage.
 
 ## What changed in the books
 
-**My judgment is a clear increase in variety and a mixed result for
-read-aloud quality.** I would choose v7 for a reader who keeps asking
-for another story. V6 is often better at a single carefully paced reveal.
-V7 can invent a different development, but it can also introduce a
-character twice, miss a cause or leave a question open. I wouldn't
-claim an overall improvement in Japanese prose or consistently original
-plots. An adult should still preview each book.
+**The revised decoder removes the four reported failures. V6 still
+has the stronger individual reveals and more dependable cause and
+effect.** I prefer v7 for the range of stories across many readings,
+with an adult preview. I would not claim it has surpassed v6 in overall
+Japanese prose. Its best conversations lead to an action the child can
+understand. Its weakest still join fluent sentences with very little
+connection between them.
 
 ### Complete comparisons
 
-I read the [unabridged samples](picture-book-v7-samples.md) from the
-first six independent seeds and a separate six-book session with new seeds
-9401–9406. Both models take the same inputs. There is no free-text prompt
-field. The network picks a topic, so equal seeds need not give equal
-titles. The second run exercises the evolving recent-title prompt.
-Names are inserted locally after generation. Changing a portrait changes
-the artwork, and changing a name alone does not change the plot.
+I read [all 28 pairs](picture-book-v7-samples.md). Seeds 1–6 are
+independent. Each of 9401–9406, 1501–1510 and 2601–2606 starts a
+separate session excluding the last six successful titles. The last
+session was new to this comparison. There is no free-text prompt.
+Both models receive the same seeds, but pick their own titles. Names
+are inserted locally after generation. Changing the portrait changes
+the artwork.
 
-* V6 seed 1 uses the echo's delay to make a duet possible. V7 seed 2
-  uses the same theme of singing to tackle stage fright. The invitation
-  to sing together is an understandable act of kindness. The extra
-  うたいはじめました after applause weakens the last beat. The nearest
-  training story also involves stage fright, a festival and applause.
-  The friend offers encouragement and the singer takes a deep breath.
-  Singing together changes the solution, though the broad arc is familiar.
-* V6 seeds 2 and 3 give two well-motivated solutions to stalled boats.
-  V7 seeds 3 and 6 both use clocks to visit the past. The dialogue in 3
-  loses its referent. In 6 the chime motivates the return, but その くま
-  arrives without introduction. A close training example visits an old
-  town in conflict. The new friendship in 6 sits inside a familiar plot.
-* V7 seed 4 turns the hat into a means of flight before the child falls
-  and the hat escapes into the clouds. Its closest wording match is
-  about the wind blowing a hat away. The fall and sudden laughter are
-  jarring, especially for a young child. Searching all 68,137 surface
-  texts for 帽子, 飛, 落, 雲 in that order gave zero hits, though ten
-  included the other three in sequence without 落. This is evidence of
-  recombination, with no guarantee of semantic novelty or safe behavior.
-* In the fresh session v6's stopped clock and rumbling stomach (9404)
-  deliver a better punch line than v7's talking shells. The child never
-  explicitly takes them home. V7's mountain obstacle (9403) and treasure
-  hunt (9406) have clearer forward movement. The latter introduces a map
-  without explaining where it came from. V7 9402 invents ひこうかない.
-  V6 9405 repeats the missing dumpling, and 9406 has a particularly
-  good surprise when the walkers' own tracks supply the whiskers.
+* **Independent draws.** V6's echo duet and two stalled boats make
+  good use of sound, timing and physical detail. V7's glowing stone
+  in 1 takes the child to space after a wish. The plain-form telling
+  in 6 gives the child a clear way home by speaking a spell. But 2
+  and 3 both introduce an alien from the sea, and 5 and 6 both open
+  a portal through a book. The closest training stories for 3 and 5
+  already contain the visitor from the waves and the trip to a festival
+  in an old town, respectively. The shift from collecting shells to
+  sharing the sound of the waves in 3 is a small variation.
+* **9401–9406.** The invented ひこうかない from the first v7 run
+  is gone. In 9405 a lonely butterfly gets a direct, kind answer,
+  「わたしが ともだちに なろう！」. In 9406 the snowman is built
+  once and plays with the child, but the child worries about melting
+  after it has happened. The reappearance in the sky could be a lovely
+  image if the story connected the two events. V6's snow drawing with
+  footprints for whiskers is easier to follow. V6 also repeats the
+  missing dumpling from seed 5 and the counting bird from seed 6.
+* **Review session.** The old ranking accepted the fish questioning
+  itself, the second snowman completion, the decision to build an
+  already finished boat and 飛んでいきた. The [regression test](../tests/ai-picture-book.test.mjs)
+  restores each original title history and forces the old cast choice
+  without consuming an extra random draw. All four proposals now fail
+  before ranking. In the normal rerun, 1506 gives a moon visitor a
+  lasting consequence in the child's nightly sky watching. In 1508
+  tending a tree pays off with fruit, though the advice is circular.
+  In 1509 the pond voice doesn't answer the child's question, and 1510
+  never explains how the fairy was helped. V6's 1504 loses grammatical
+  sense, but its 1506 nest building and 1507 letter to spring give
+  much more concrete endings.
+* **2601–2606.** V7's 2605 turns mutual curiosity into a gift of a book.
+  Searching the training surfaces for 宇宙人 followed by 本を渡 found
+  two stories. In one the child gives a book to an alien asking about
+  wisdom. I count this as a familiar solution. V7's 2602 promises travel
+  into the past and lands in the future. In 2603 the speakers alternate
+  correctly but the reply fails to explain the flower's beauty. V6's
+  jumping hat in 2602 has a much better reveal. Its 2603 reuses the
+  leaf boat from seed 3, and 2606 opens with the garbled あしもとをふらせます.
 
 ### Checks for reuse
 
@@ -168,22 +204,24 @@ SequenceMatcher statistic. I recomputed both sets.
 | Measure | v6 | v7 |
 | --- | ---: | ---: |
 | Books completed | 64 | 64 |
-| Different title nouns | 19 | 27 |
-| First proposal accepted immediately | 52 | 20 |
-| Median nearest teacher similarity | 86.5% | 50.5% |
-| Maximum nearest teacher similarity | 99.1% | 63.0% |
+| Different title nouns | 19 | 26 |
+| First proposal accepted immediately | 52 | 18 |
+| Median nearest teacher similarity | 86.5% | 51.2% |
+| Maximum nearest teacher similarity | 99.1% | 64.5% |
 | Books reaching 80% similarity to a teacher | 44 | 0 |
-| Median similarity to nearest other draw | 74.9% | 43.7% |
-| Maximum similarity to another draw | 97.2% | 62.5% |
+| Median similarity to nearest other draw | 74.9% | 44.6% |
+| Maximum similarity to another draw | 97.2% | 52.7% |
 
 The reference sets are v6's 80 dedicated examples and v7's entire
 68,137 plus 10,826 shortened training versions. No exact matches were
 found. All 64 v7 action lists differed from each other and from the
-training lists. **16 of 64** shared the three-action signature with
-training. Only two predicted topic and detail pairs were absent from
-training, 歌 with 願い and 帽子 with 雲. The first doesn't literally use
-the second noun. These signals can miss related plots, as the clocks
-show. A change of verb can break a signature without changing the story.
+training lists. **17 of 64** shared the three-action signature with
+training. Only one predicted topic and detail pair was absent from
+both training stages. The first v7 decoder had 27 titles and a median
+nearest training similarity of 50.5%. The revised ranking retains much
+of that variety, with little movement in these measures. The paired
+aliens and book journeys show how much plot overlap a wording or
+action metric can miss.
 
 ### Why stop here
 
@@ -199,8 +237,8 @@ An early decoder produced 楽しい時間 in 20 of 64 books. Lowering
 temperature and encouraging a timely end still gave 22. I settled on
 temperature 0.64 for prose, with a soft discount for overused words,
 a higher end probability after longer complete sentences and a penalty
-for repeated passages and stock summaries. Three final books use that
-phrase. I did not continue optimizing that count. A story can avoid
+for repeated passages and stock summaries. Four of the revised 64 books
+use that phrase. I did not continue optimizing that count. A story can avoid
 the phrase yet end just as vaguely. Further gains likely require a source
 with better causal writing and a model that can track who did what.
 
@@ -219,17 +257,17 @@ network load or slower CPU could exceed the 15-second deadline.
 
 | Complete book | Pages | Proposals | Load and initialize | Inference | Click to paint |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [そらと にじ](picture-book-v7-1.jpg) | 16 | 2 | 30.1 | 857.7 | 1251.1 |
-| [そらと かい](picture-book-v7-2.jpg) | 17 | 5 | 29.3 | 2302.2 | 2666.6 |
-| [そらと ゆき](picture-book-v7-3.jpg) | 16 | 2 | 29.4 | 703.4 | 1049.9 |
+| [そらと ほし](picture-book-v7-1.jpg) | 16 | 5 | 29.1 | 2182.4 | 2583.3 |
+| [そらと かい](picture-book-v7-2.jpg) | 16 | 1 | 28.4 | 439.3 | 783.0 |
+| [そらと なみ](picture-book-v7-3.jpg) | 16 | 1 | 28.6 | 449.9 | 799.8 |
 
-V6's local measurements were 219–231 ms of inference. These longer
-waits buy more alternatives. The rainbow bridge is easy to picture,
-though the cloud question goes unanswered and そら doubles as the sky.
-The shell glows at night, but sharing dreams falls short of granting
-a wish. The melting snowman leads to a simple, reassuring decision to
-try again. Its dialogue about touching snow makes little sense. The
-drawing vocabulary is still limited and can miss a new detail.
+Across the 64 independent draws the decoder used 220 attempts, with
+ten books using all eight. I also ran seed 2 alone in a fresh Chromium
+session to exercise all eight attempts. That 16-page book took 3471.3 ms
+for inference and 3867.4 ms from click to paint. V6's local measurements
+were 219–231 ms of inference. The revised shell story has an audible
+plea and a clear response, but the reward grants a wish the child never
+made. The drawing vocabulary can miss a new detail.
 
 ## Reproduction
 
@@ -256,6 +294,8 @@ node "$p/compare.mjs" --json "$cache/old" > "$cache/v6.jsonl"
 node "$p/compare.mjs" --json > "$cache/v7.jsonl"
 "$py" "$p/diversity.py" "$cache" "$cache/v6.jsonl" "$cache/v7.jsonl"
 node "$p/compare.mjs" --session "$cache/old" .
+node "$p/compare.mjs" --session=1501-1510 "$cache/old" .
+node "$p/compare.mjs" --session=2601-2606 "$cache/old" .
 python3 -m unittest discover -s tests -v
 node --test tests/ai-picture-book.test.mjs
 python3 scripts/build_site.py
@@ -264,7 +304,7 @@ node "$p/evaluate.mjs" _site --samples
 
 ## Pre-merge checks
 
-All 23 Python tests and 31 picture-book Node tests passed, including
+All 23 Python tests and 35 picture-book Node tests passed, including
 the browser checks for local-only requests, cancellation, corrupt weights,
 storage, narration, layout and legacy saved books. The full site build
 succeeded. The built asset matched the source digest. The separate

@@ -4,6 +4,7 @@ export const modelURL = new URL('./story-v7.bin', import.meta.url);
 export const modelByteLimit = 9 * 1024 * 1024;
 
 const context = 256;
+const noCompanion = 3; // <untitled> also marks an absent role during training.
 
 // QT01, row-wise int8 weights expanded once per worker. The dimensions
 // are fixed so a malformed header can't induce unbounded allocations.
@@ -127,12 +128,15 @@ function project(out, weights, input, residual) {
   }
 }
 
+export const maxAttempts = 8;
+const earlyExit = 2.6;
+
 export function generateBook(model, recent, random = Math.random) {
   let best;
-  for (let attempts = 1; attempts <= 5; attempts++) {
+  for (let attempts = 1; attempts <= maxAttempts; attempts++) {
     const book = model.generate(random, recent);
     if (book && (!best || book.score > best.score)) best = book;
-    if (best && (best.score >= 2.6 || attempts === 5)) {
+    if (best && (best.score >= earlyExit || attempts === maxAttempts)) {
       return { ...best, attempts };
     }
   }
@@ -304,6 +308,76 @@ function readings(tokens) {
   return result;
 }
 
+// Inspect predicted words before pagination or name substitution. Keep speech
+// separate from narration: a character's wish isn't an accomplished action.
+export function hasNarrativeConflict(words) {
+  const started = new Set(), made = new Set();
+  let speaker, asker, subject, quoted = false;
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i], next = words[i + 1];
+    // These stems take ます or たい, but need a sound change before た/て.
+    // Match whole tokens so that e.g. 生きた and 行きたい remain possible.
+    if (/^(?:た|て|たり|たら|ない)$/.test(next)
+        && /^(?:いき|行き|帰り|走り|作り|なり|歩き|聞き|書き|遊び|飛び|読み|泳ぎ|持ち|思い|笑い|歌い|驚き|喜び|呼び)$/.test(word)) return true;
+
+    if (word === '「') {
+      subject = undefined;
+      quoted = true;
+      const end = words[i - 1] === '、' ? i - 1 : i;
+      speaker = /^[はがも]$/.test(words[end - 1]) ? words[end - 2] : undefined;
+    }
+    if (word === '」') {
+      quoted = false;
+      let j = i + 1;
+      if (words[j] === 'と') j++;
+      if (words[j] === '、') j++;
+      if (/^[はがも]$/.test(words[j + 1])) {
+        speaker = words[j];
+        j += 2;
+      }
+      if (speaker && speaker === asker && /^(?:答え|こたえ|返し)$/.test(words[j])) return true;
+      asker = /^(?:聞き|聞い|聞く|尋ね|たずね)$/.test(words[j]) ? speaker : undefined;
+    }
+    if (quoted) continue;
+
+    // A rescue needs a second participant. Only compare explicit roles
+    // within one sentence, never infer a subject for an omitted pronoun.
+    if (word === '。') subject = undefined;
+    if (word === 'が' || word === 'は') subject = words[i - 1];
+    if (word === 'を' && subject && subject === words[i - 1] && /^助け/.test(next)) return true;
+
+    // Match the same object and action across inflections. Only a small
+    // set of unambiguous predicates count. A goal or an unsuccessful
+    // attempt doesn't complete the task. Allow explicit restarts.
+    if (/^(?:翌日|再び|また|新しい|別|壊れ|溶け)$/.test(word)) {
+      started.clear();
+      made.clear();
+    }
+    if (!/^[をがはに]$/.test(word)) continue;
+    const object = words[i - 1];
+    const predicate = words.slice(i + 1, i + 8).join('').replace(/^つく/, '作');
+    const result = /^[がは]$/.test(word)
+      && /^(?:(?:でき|完成し)(?:ました|た)|出来上が(?:りました|った))[。！]/.test(predicate);
+    if (!result && !/^[をに]$/.test(word)) continue;
+    const action = result ? '作' : predicate.match(/^(?:作|描|植え|建て|登|歌|書|読|乗|集め|探|持って帰)/)?.[0];
+    if (!action) continue;
+    const key = object + ':' + action;
+    const ending = predicate.slice(action.length);
+    const beginning = /^[いきしみり]?始め/.test(ending);
+    const decision = /^[うくすむる]ことに(?:し|決め)/.test(ending);
+    if (started.has(key) && (beginning || decision)) return true;
+    if (beginning || /^[っいん]?[てで]い(?:まし|た)/.test(ending)) started.add(key);
+    if (result || /^(?:[いきしみり]?ました|[っい]?た|んだ)[。！]/.test(ending)) {
+      if (action === '作') {
+        if (made.has(object)) return true;
+        made.add(object);
+      }
+      started.add(key);
+    }
+  }
+  return false;
+}
+
 function sampler(vocab, step, copies) {
   const topics = new Set(('星 花 雪 風 海 帽子 月 雨 雲 鳥 手紙 船 種 影 本 風船 時計 歌 パン 鈴 ' +
     '木 森 空 魚 光 山 川 雪だるま 太陽 波 貝 小鳥 虹 池 鏡 りんご 電車 太鼓').split(' '));
@@ -324,12 +398,45 @@ function sampler(vocab, step, copies) {
     /^(?:みんな|遊ん|遊ぶ|遊び|楽しい|一緒|思い出|冒険)$/.test(word) ? [i] : []);
   allowed.push(2); // End of the whole narrative, distinct from a sentence stop.
 
+  function rank(ids, words, surface, { titleId, motif, role, meanCost }) {
+    const opening = ids.slice(0, Math.ceil(ids.length * .4));
+    const ending = ids.slice(Math.floor(ids.length * .7));
+    const callback = opening.some(id => details.includes(id) && ending.includes(id));
+    const cast = role === companion ? ids.slice(0, Math.ceil(ids.length * .65)).includes(companion)
+      : !ids.includes(companion);
+    const repeated = /(.{9,}).+\1|([^。、「」]{3,})[^。、「」]{0,4}、\2/u.test(surface);
+    const summary = /楽しい(?:時間|思い出|冒険|日々)|心に残|胸に刻|楽しく過ご/.test(surface);
+    // A mention in passing or a contrast word alone says little about
+    // continuity. Prefer a sustained topic and fluent, economical prose.
+    const focused = opening.includes(titleId) && ending.includes(titleId);
+    const lateArrival = /\$Fと[^。]*。.*(?:\$Fが(?:現れ|やってき|来ま)|\$Fを呼)/.test(surface);
+    // Consecutive single kana can be the fallback spelling of a word
+    // outside the vocabulary. Penalize the risk without banning such words.
+    const fragmented = words.some((word, i) => !vocab[ids[i]][2] && /^[ぁ-ん]$/.test(word)
+      && !/^[いしお]$/.test(word) && /^[ぁ-ん]$/.test(words[i + 1]));
+    // Penalize circular descriptions (a tree on top of a tree)
+    // and new turns with no room left for a response.
+    const circular = words.some((word, i) => motifs.has(word)
+      && /^(?:の[中上下]|に)/.test(words.slice(i + 1, i + 3).join(''))
+      && words.slice(i + 2, i + 8).join('').split(/[。「」]/)[0].includes(word));
+    const lateTurn = /(?:しかし|でも|突然|ある日)[^。]*。(?:[^。]*。)?$/.test(surface);
+    // Give average surprise more weight than a single incidental callback.
+    // Center it at 0.65 nats per token to keep the existing score scale.
+    return .55 * Number(callback) + .35 * Number(ids.includes(motif)) + .45 * Number(cast)
+      + .35 * Number(focused) + .45 * Number(surface.includes('「'))
+      + 4 * (.65 - meanCost) - Math.max(0, ids.length - 125) / 85
+      - 1.2 * Number(repeated) - .65 * Number(summary) - Number(lateArrival) - Number(fragmented)
+      - Number(circular) - .6 * Number(lateTurn);
+  }
+
   return function generate(random = Math.random, recent = []) {
     const [titleId] = sample(step(1, 0), titles.filter(i => !recent.includes(i)), random, 2.8);
     const [titleWord, title] = vocab[titleId];
     const [motif] = sample(step(titleId, 1), details.filter(i => i !== titleId), random, 1.1);
-    step(motif, 2);
-    step(companion, 3);
+    // The corpus also contains solo adventures. Let the learned plan
+    // choose the cast instead of forcing a companion into every story.
+    const [role] = sample(step(motif, 2), [companion, noCompanion], random, 1);
+    step(role, 3);
     const ids = [hero];
     let quoted = false, surprise = 0, total = 0;
     const sentences = new Set();
@@ -360,27 +467,19 @@ function sampler(vocab, step, copies) {
         const tokens = ids.map(i => vocab[i]);
         if (copies.has(fingerprint(tokens))) return null;
         const friend = friends[Math.floor(random() * friends.length)];
-        const pages = paginate(readings(tokens), friend);
-        if (!pages || new Set(pages.map(p => p.line)).size !== pages.length) return null;
-        // Rank complete proposals. Reward a callback and use of the second
-        // predicted detail, and prefer fluent continuations to unlikely runs.
-        const surface = tokens.map(t => t[0]).join('');
+        const words = tokens.map(t => t[0]);
+        const surface = words.join('');
         // Discard common role collisions and immediate loops such as XのX.
-        if (/^\$Hが(?:住ん|いた。)|花子|太郎|新しい\$F|たくさんの\$F|\$Fがたくさん|\$Fができ/u.test(surface)
+        if (hasNarrativeConflict(words)
+            || /^\$Hが(?:住ん|いた。)|花子|太郎|新しい\$F|たくさんの\$F|\$Fがたくさん|\$Fができ/u.test(surface)
+            || /(?:一人|近く|友達)の\$H|\$F[はがも]集ま|[をがはに]。$/.test(surface)
             || /(\$[HF])[やとの]\1|\$[HF]はただの|\$Fに(?:なり|なっ)|\$Fを(?:作|つく)|(.{4,})\2/u.test(surface)
             || ids.some((id, i) => details.includes(id) && ids[i+2] === id && vocab[ids[i+1]][0] === 'の')) {
           return null;
         }
-        const opening = ids.slice(0, Math.ceil(ids.length * .4));
-        const ending = ids.slice(Math.floor(ids.length * .7));
-        const callback = opening.some(id => details.includes(id) && ending.includes(id));
-        const earlyFriend = ids.slice(0, Math.ceil(ids.length * .65)).includes(companion);
-        const repeated = /(.{9,}).+\1/u.test(surface);
-        const summary = /楽しい(?:時間|思い出|冒険)|心に残|楽しく過ご/.test(surface);
-        const score = Number(callback) + .65 * Number(ids.includes(motif)) + Number(earlyFriend)
-          + .35 * Number(/しかし|でも|ところが|どうし|そこで|やっと|ようやく|ついに/.test(surface))
-          + Number(surface.includes('「')) - total / ids.length
-          - Number(repeated) - .65 * Number(summary);
+        const pages = paginate(readings(tokens), friend);
+        if (!pages || new Set(pages.map(p => p.line)).size !== pages.length) return null;
+        const score = rank(ids, words, surface, { titleId, motif, role, meanCost: total / ids.length });
         const reading = tokens.map(t => t[1]).join('');
         return { title, titleId, friend, score, surface, motif, reading,
           pages: illustrate(pages, titleWord, friend, random) };
