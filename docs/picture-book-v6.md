@@ -181,7 +181,16 @@ node scripts/ai-picture-book/compare.mjs --json | "$py" scripts/ai-picture-book/
 
 ## After merge
 
-Pending. Check the Pages deployment for the merged commit, then open
-the [published reader](https://takahirox.github.io/sandbox/projects/ai-picture-book/)
-with a fictional portrait. Record the deployment URL, asset digest,
-successful book generation and page count here.
+On 2026-12-16 the [Pages build and deployment](https://github.com/takahirox/sandbox/actions/runs/49758538968)
+succeeded for [merge commit b3472df](https://github.com/takahirox/sandbox/commit/b3472df17bd3e01bb93978b0e567f79c7143c472).
+In a fresh Chromium 153 session at 412 × 820, the
+[published reader](https://takahirox.github.io/sandbox/projects/ai-picture-book/)
+fetched `story-v6.bin` (HTTP 200, 3,253,013 bytes). Its SHA-256 matched
+the merged worker’s expected digest,
+`210c08e9643e972bd1a127ec65686f000defc874ed3371cdccf95a4950f382d5`.
+
+With the first fictional test portrait and the name そら, the reader
+opened 「そらと すず」 1.87 seconds after clicking Create, including the
+model download. The [live check](https://github.com/takahirox/sandbox/issues/92#issuecomment-7764961111)
+advanced from page 1 through page 16 and confirmed nonempty text and a
+successfully decoded illustration on every page.
