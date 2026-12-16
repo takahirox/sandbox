@@ -4,197 +4,39 @@ import { after, before, test } from 'node:test';
 import { chromium } from '../workers/persistent-counter/node_modules/playwright/index.mjs';
 import { previewServer } from '../scripts/capture_screenshots.mjs';
 import { prepare, portraitFile, stream } from '../scripts/ai-picture-book/sample.mjs';
-import { effects, generateBook, loadModel, modelByteLimit, modelURL, parse, places, props } from '../projects/ai-picture-book/model.mjs';
+import { effects, generateBook, loadModel, modelByteLimit, modelURL, places, props } from '../projects/ai-picture-book/model.mjs';
 
-test('real event model varies openings, actions and endings within the reading bounds', async () => {
+test('the shipped GRU samples personalized, illustrated pages within the reading bounds', async () => {
   const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  // Boundary draws of the shipped model, with no history or target length.
-  for (const [draw, count] of [[4, 16], [1, 24]]) {
-    const book = model.generate(stream(draw));
-    assert.equal(book.pages.length, count);
-    assert.match(book.pages.at(-1).line, /。$/u);
-  }
-  const openings = new Set(), actions = new Set(), endings = new Set(), texts = new Set();
-  const lengths = new Set();
   const recent = [];
-  let seed = 78;
-  for (let i = 0; i < 64; i++) {
-    const book = model.generate(() => (seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 2 ** 32, recent);
+  for (const seed of [1, 2, 3]) {
+    const book = generateBook(model, recent, stream(seed));
     assert.ok(book.pages.length >= 16 && book.pages.length <= 24);
-    lengths.add(book.pages.length);
     assert.match(book.pages.at(-1).line, /。$/u);
     assert.equal(new Set(book.pages.map(p => p.line)).size, book.pages.length);
     assert.ok(!recent.includes(book.titleId));
-    recent.unshift(book.titleId);
-    if (recent.length > 6) recent.pop();
+    recent.push(book.titleId);
     assert.match(book.title, /^[ぁ-んー]+$/u);
     assert.ok(book.pages[0].line.includes('$H'));
     for (const p of book.pages) {
       assert.equal(p.friend, book.friend);
-      assert.match(p.line.replaceAll('$H', 'そら'), /^[ぁ-んー、。「」　…]{7,52}$/u);
+      assert.match(p.line.replaceAll('$H', 'そら'), /^[ぁ-んー、。　…]{7,52}$/u);
       assert.ok(places.includes(p.place));
       assert.ok(p.effect === 'item' ? props.includes(p.prop) : effects.includes(p.effect));
     }
-    openings.add(book.title);
-    actions.add(book.pages.slice(1, -1).map(p => p.effect).join());
-    endings.add(book.pages.at(-1).effect);
-    texts.add(book.pages.map(p => p.line).join());
-  }
-  assert.ok(lengths.size >= 4 && [...lengths].some(n => n % 2));
-  assert.ok(openings.size >= 20 && actions.size >= 20 && endings.size >= 6 && texts.size >= 55);
-});
-
-test('all v4 goals can finish and repeated goals have distinct event paths', async () => {
-  const bytes = await readFile(modelURL);
-  const model = loadModel(Uint8Array.from(bytes).buffer);
-  const { goals } = JSON.parse(bytes.subarray(4));
-  const routes = new Map();
-  let retries = 0;
-  for (let seed = 1; seed <= 1024; seed++) {
-    const book = generateBook(model, [], stream(seed));
-    assert.ok(book, 'failed seed ' + seed);
-    assert.ok(book.pages.every(p => p.friend === book.friend && p.line.length <= 52));
-    retries += book.attempts - 1;
-    if (!routes.has(book.title)) routes.set(book.title, new Set());
-    routes.get(book.title).add(book.pages.slice(2, -2).map(p => p.effect).join());
-  }
-  assert.equal(routes.size, goals.length);
-  assert.ok([...routes.values()].every(paths => paths.size >= 2));
-  assert.ok(retries < 10);
-});
-
-test('an existing sprout stays a sprout until the light returns', async () => {
-  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  const pages = seed => generateBook(model, [], stream(seed)).pages;
-  // Cover every possible first move out of 種 with 光 reserved for the end.
-  for (const seed of [7, 35, 148, 218, 281, 346, 413, 589, 1876]) {
-    const story = pages(seed);
-    assert.ok(story.slice(0, 2).every(p => p.effect === 'sprout'));
-    assert.doesNotMatch(story.slice(2, 4).map(p => p.line).join(''), /たね|にょき|さきました/);
-  }
-  for (const seed of [346, 413]) {
-    assert.match(pages(seed)[2].line, /めの　ために　みずを　くみに/);
-  }
-  const tulip = pages(281);
-  assert.match(tulip[1].line, /さむくて/);
-  assert.match(tulip[2].line, /となりの　はな/);
-  assert.match(tulip.at(-2).line, /ひかりを　つちに/);
-  assert.deepEqual(tulip.filter(p => /さいた|さきました/.test(p.line)), [tulip.at(-1)]);
-  assert.match(tulip.at(-1).line, /ちゅうりっぷ/);
-  // A seed discovered later in a different story can still bloom.
-  assert.ok(pages(1).some(p => p.line.includes('ぱっと　はなが　さきました')));
-});
-
-test('watering turns a seed into a sprout for reminders and every onward route', async () => {
-  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  for (const [seed, effect, words] of [
-    [5, 'sprout', /めの　さきで/], [31, 'sprout', /めの　そばで/],
-    [124, 'oak', /ちかくの　りんご/], [129, 'sprout', /めが　ゆびさす/],
-    [193, 'item', /となりの　はな/], [871, 'sprout', /めが　つぶやいた/],
-    [1274, 'item', /ぱんくず/], [1440, 'item', /めの　そばで　すず/],
-  ]) {
-    const { pages } = generateBook(model, [], stream(seed));
-    const i = pages.findIndex(p => p.line.includes('たねが　めを　だしました'));
-    assert.ok(i > 0 && pages[i].effect === 'sprout');
-    if (seed === 871) {
-      assert.match(pages[i + 1].line, /おもいました/);
-      assert.equal(pages[i + 1].effect, 'sprout');
-    }
-    const next = pages[i + (seed === 871 ? 2 : 1)];
-    assert.equal(next.effect, effect);
-    assert.match(next.line, words);
-    assert.doesNotMatch(pages.slice(i + 1, i + 3).map(p => p.line).join(''), /たね/);
-  }
-  // The apple ending needs seeds still available to plant.
-  const apple = generateBook(model, [], stream(90));
-  assert.match(apple.pages.at(-2).line, /りんごの　たね/);
-  assert.ok(apple.pages.every(p => p.effect !== 'sprout'));
-});
-
-test('the old friend predates the search and the chick needs the kite before it can fly', async () => {
-  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  for (const seed of [64, 302]) {
-    const { title, pages } = generateBook(model, [], stream(seed));
-    assert.equal(title, 'はるのやくそく');
-    assert.match(pages[1].line, /きょねんの　ともだち/);
-    assert.doesNotMatch(pages.map(p => p.line).join(''), /たねの　うえに　つち|にょき|まっしろな　きが　できました/);
-    assert.equal(pages.at(-3).effect, 'oak');
-    assert.match(pages.at(-1).line, /きも　おぼえて/);
-  }
-  for (const seed of [77, 718, 997]) {
-    const { title, pages } = generateBook(model, [], stream(seed));
-    assert.equal(title, 'やまへのみち');
-    assert.match(pages[1].line, /はねが　まだ　ちいさい/);
-    assert.ok(pages.slice(0, 2).every(p => p.effect === 'chick'));
-    assert.ok(pages.slice(0, -2).every(p => p.effect !== 'bird' && !/とりの　とぶ|ちゃくち|はねを　かすよ/.test(p.line)));
-    assert.equal(pages.at(-2).prop, 'たこ');
-    assert.equal(pages.at(-1).effect, 'bird');
-    assert.match(pages.at(-1).line, /じぶんの　はねで　とべました/);
   }
 });
 
-test('the sky changes on the lights-out and morning pages and persists afterward', async () => {
-  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  for (const seed of [8, 9, 47]) {
-    const { pages } = generateBook(model, [], stream(seed));
-    const i = pages.findIndex(p => p.line.includes('まちが　ねしずまると'));
-    assert.ok(i > 0 && !pages[i - 1].night);
-    assert.ok(pages[i].night && pages[i + 1].night);
-    assert.equal(pages[i + 1].effect, 'sleep');
-  }
-  for (const seed of [9, 130]) {
-    const { pages } = generateBook(model, [], stream(seed));
-    const i = pages.findIndex(p => p.line.includes('ある　あさ　りんご'));
-    assert.ok(i > 0 && pages[i - 1].night);
-    assert.ok(pages.slice(i).every(p => !p.night));
-  }
-});
-
-test('the village can tell time without a clock, even on a route that used to chime', async () => {
-  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  for (const seed of [10, 58, 367, 381]) {
-    const { title, pages } = generateBook(model, [], stream(seed));
-    assert.equal(title, 'とけいのないむら');
-    assert.ok(pages.every(p => p.effect !== 'clock' && p.effect !== 'town' && p.place !== 'えき'));
-    assert.ok(pages.slice(1).every(p => !/とけい|どけい|いちじを/.test(p.line)));
-    assert.equal(pages.at(-2).effect, 'shadow');
-    assert.ok(pages.slice(-2).every(p => p.place === 'まち' && !p.night && !p.raining));
-  }
-  const tower = generateBook(model, [], stream(36));
-  assert.equal(tower.title, 'あおいとけいだい');
-  assert.equal(tower.pages[0].effect, 'clock');
-  assert.ok(tower.pages.slice(-2).every(p => p.night && !p.raining));
-});
-
-test('resolution requirements override the previous motif and weather on both pages', async () => {
-  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  for (const [seed, title, place, night, rain] of [
-    [214, 'ゆきのくにのいろ', 'ゆきやま', false, false],
-    [17, 'あひるのとけい', 'おか', false, false],
-    [13, 'よるにもさくはな', 'はなばたけ', true, false],
-    [11, 'かえるのおむかえ', 'おか', false, true],
-  ]) {
-    const book = generateBook(model, [], stream(seed));
-    assert.equal(book.title, title);
-    if (seed === 214) {
-      assert.equal(book.pages.at(-3).raining, true);
-      assert.ok(book.pages.slice(-2).every(p => p.prop === 'はな'));
-    }
-    for (const page of book.pages.slice(-2)) {
-      assert.deepEqual([page.place, page.night, page.raining], [place, night, rain], title);
-    }
-  }
-});
-
-test('the shipped Japanese vocabulary uses natural wording and marks continuations', async () => {
-  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  for (const [seed, wording] of [
-    [143, 'げたを　かわかしました。'], [43, 'おおきな　おかあさんが'],
-    [10, 'はらうと…'], [55, 'まつと…'],
-  ]) {
-    const { pages } = generateBook(model, [], stream(seed));
-    assert.ok(pages.some(p => p.line.includes(wording)), wording);
-  }
+test('a full stop must come from the neural output layer', async () => {
+  const bytes = Uint8Array.from(await readFile(modelURL));
+  const view = new DataView(bytes.buffer);
+  const vocab = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + view.getUint32(4, true))));
+  const stop = vocab.findIndex(([word]) => word === '。');
+  assert.ok(stop > 3);
+  // QGR1 ends in one float32 output bias per token. Suppressing this
+  // particular logit must prevent completion even with the same RNG.
+  view.setFloat32(bytes.length - (vocab.length - stop) * 4, -1000, true);
+  assert.equal(loadModel(bytes.buffer).generate(stream(1)), null);
 });
 
 test('sampling retries an invalid proposal, then fails closed after five attempts', () => {
@@ -205,25 +47,11 @@ test('sampling retries an invalid proposal, then fails closed after five attempt
   assert.equal(calls, 7);
 });
 
-test('reject malformed, unsafe, unsupported, repeated and incomplete output', () => {
+test('reject malformed, oversized and truncated weights', async () => {
   assert.throws(() => loadModel(new ArrayBuffer(24)));
   assert.throws(() => loadModel(new ArrayBuffer(modelByteLimit + 1)));
-  const fields = [{ words: ['!おさんぽ', '@もり', '+くま'] },
-    ...Array.from({ length: 24 }, (_, i) => ({
-      words: ['$Hと' + 'あ'.repeat(i + 4), '。', 'run:はな', i === 2 ? '@おか' : '=', 'left'],
-    }))];
-  assert.equal(parse(fields).pages.at(-1).place, 'おか');
-  assert.equal(parse(fields.slice(0, 17)).pages.length, 16);
-  assert.equal(parse(fields.slice(0, 16)), null);
-  assert.equal(parse([...fields, { words: ['まだつづきます', '。', 'run:はな', '=', 'left'] }]), null);
-  assert.equal(parse(fields.slice(1)), null);
-  for (const [row, col, bad] of [[0, 0, '!<b>'], [0, 1, '@?'], [0, 2, '+?'], [1, 0, 'なまえがないよ'],
-    [2, 0, '<script>'], [2, 0, '$Xがいるよ'], [2, 0, '「とじてない'], [2, 0, 'あ'.repeat(53)],
-    [2, 0, fields[1].words[0]], [2, 2, 'run:unknown'], [2, 3, '@?'], [24, 1, '…']]) {
-    const copy = structuredClone(fields);
-    copy[row].words[col] = bad;
-    assert.equal(parse(copy), null, bad);
-  }
+  const bytes = Uint8Array.from(await readFile(modelURL));
+  assert.throws(() => loadModel(bytes.buffer.slice(0, -1)));
 });
 
 let browser, preview;
@@ -249,12 +77,12 @@ async function open(t, init, model) {
     const file = url.pathname.slice(root.length);
     if (url.origin !== preview.origin || !url.pathname.startsWith(root) || url.search
         || !['', 'app.mjs', 'shelf.mjs', 'portrait.mjs', 'character.mjs', 'art.mjs', 'style.css',
-          'limits.mjs', 'model.mjs', 'worker.mjs', 'story-v4.bin', 'narration.mjs'].includes(file) || req.method() !== 'GET') {
+          'limits.mjs', 'model.mjs', 'worker.mjs', 'story-v5.bin', 'narration.mjs'].includes(file) || req.method() !== 'GET') {
       errors.push('unexpected network request');
       return route.abort();
     }
     paths.push(file);
-    if (model && file === 'story-v4.bin') return model(route);
+    if (model && file === 'story-v5.bin') return model(route);
     if (file === 'worker.mjs') {
       // Fix only the worker's random stream, still running the real trained weights.
       const response = await route.fetch();
@@ -523,7 +351,7 @@ test('local portrait, literal name, turns, rotation, atomic save, reload without
   await page.click('#prev');
   await page.click('#save');
   await page.getByText('ほぞんずみ').waitFor();
-  assert.equal(paths.filter(path => path === 'story-v4.bin').length, 1);
+  assert.equal(paths.filter(path => path === 'story-v5.bin').length, 1);
   const savedKeys = await page.evaluate(async () => {
     const shelf = await import('./shelf.mjs');
     const [cover] = await shelf.list();
@@ -539,7 +367,7 @@ test('local portrait, literal name, turns, rotation, atomic save, reload without
   await page.click('.cover');
   assert.deepEqual(await snapshot(page), first);
   assert.ok(await page.isDisabled('#save'));
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v4.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v5.bin'));
   await page.click('#library');
   page.once('dialog', d => d.dismiss());
   await page.click('.remove');
@@ -778,7 +606,7 @@ test('a full shelf lets the reader free space and explicitly save the same illus
   await page.click('#library');
   await page.getByRole('button', { name: title, exact: true }).click();
   await narrateAll(page, original.map(([line]) => line));
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v4.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v5.bin'));
 });
 
 test('denied camera, bad file and canceled decode allow local recovery', async t => {
@@ -804,12 +632,16 @@ test('denied camera, bad file and canceled decode allow local recovery', async t
   assert.ok(await page.isEnabled('#make'));
 });
 
+// Exercise the renderer independently of which words the language model samples.
+function scene(effect, overrides = {}) {
+  return { place: 'おか', friend: 'ねこ', pose: 'look', side: 'left', effect, ...overrides };
+}
+
+const tower = ['darkClock', 'starClock', 'starClockLater']
+  .map(effect => scene(effect, { place: 'まち', night: true }));
+
 test('the night tower hides its hands until two stars light the tips and move', async t => {
-  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  const { pages } = generateBook(model, [], stream(36));
-  const scenes = [pages[1], ...pages.slice(-2)];
-  assert.deepEqual(scenes.map(p => p.effect), ['darkClock', 'starClock', 'starClockLater']);
-  assert.ok(scenes.every(p => p.place === 'まち' && p.night && !p.raining));
+  const scenes = tower;
   const { page } = await open(t);
   const views = await page.evaluate(async scenes => {
     const { paint } = await import('./art.mjs');
@@ -837,16 +669,8 @@ test('the night tower hides its hands until two stars light the tips and move', 
 });
 
 test('the ordinary tower reads one and the blue tower hides its hands until the stars arrive', async t => {
-  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  const clocks = [11, 24, 46].map(seed => {
-    const clock = generateBook(model, [], stream(seed)).pages.find(p => p.line.includes('いちじを'));
-    assert.equal(clock.effect, 'clock');
-    return clock;
-  });
-  const { title, pages } = generateBook(model, [], stream(1153));
-  assert.equal(title, 'あおいとけいだい');
-  assert.equal(pages[1].effect, 'darkClock');
-  assert.deepEqual(pages.slice(-2).map(p => p.effect), ['starClock', 'starClockLater']);
+  const clocks = ['left', 'right', 'close'].map(side => scene('clock', { place: 'まち', side }));
+  const pages = [clocks[0], ...tower];
   const { page } = await open(t);
   const result = await page.evaluate(async ({ clocks, pages }) => {
     const { paint } = await import('./art.mjs');
@@ -869,19 +693,11 @@ test('the ordinary tower reads one and the blue tower hides its hands until the 
     };
   }, { clocks, pages });
   assert.deepEqual(result, { ordinary: true, blueTower: [1] });
-  assert.ok(pages.slice(2, -2).every(p => p.effect !== 'clock' && !p.line.includes('いちじを')));
 });
 
 test('the blue flower stays visible in and above the water', async t => {
-  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  const flowers = [24, 945, 3399].map(seed => {
-    const { title, pages } = generateBook(model, [], stream(seed));
-    assert.equal(title, 'あおいかおり');
-    assert.ok(pages.every(p => !/ももいろ|すきとおった　はな/.test(p.line)));
-    assert.ok(pages.slice(-3).every(p => p.prop === 'あおいはな'));
-    assert.equal(pages.at(-1).effect, 'stream');
-    return pages.slice(-3);
-  });
+  const flowers = ['left', 'right', 'close'].map(side =>
+    ['item', 'item', 'stream'].map(effect => scene(effect, { prop: 'あおいはな', side })));
   const { page } = await open(t);
   const blue = await page.evaluate(async flowers => {
     const { paint } = await import('./art.mjs');
@@ -905,45 +721,13 @@ test('the blue flower stays visible in and above the water', async t => {
   assert.ok(blue);
 });
 
-test('the shipped stories keep counts, colors and subjects across consecutive pages', async () => {
-  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  const pages = seed => generateBook(model, [], stream(seed)).pages;
-  const singles = Array.from({ length: 64 }, (_, i) => pages(i + 1)).flat()
-    .filter(p => p.line.includes('たねが　ひとつ'));
-  assert.equal(singles.length, 9);
-  for (const p of singles) {
-    assert.equal(p.seedCount, 1);
-    assert.equal(p.effect, p.line.includes('このは') ? 'leafSeed' : 'hangingSeed');
-  }
-  assert.equal(pages(1)[15].seedCount, 1);
-  const apple = pages(68);
-  assert.match(apple[6].line, /おほしさま.*たねが　いつつ/);
-  assert.deepEqual(apple.slice(6, 9).map(p => p.seedCount), [5, 5, 1]);
-  const tree = pages(9);
-  assert.match(tree[15].line, /えだの　あいだに　ふたつの　あかい　み/);
-  assert.equal(tree[14].prop, 'りんご');
-  assert.ok(tree.slice(15).every(p => p.effect === 'fruitPair'));
-  for (const [seed, index, words, effect] of [
-    [7, 15, /しろい　とり/, 'whiteBird'], [44, 13, /ぎんいろの　き/, 'silverOak'],
-  ]) {
-    const pair = pages(seed).slice(index, index + 2);
-    assert.match(pair[0].line, words);
-    assert.deepEqual(pair.map(p => p.effect), [effect, effect]);
-  }
-  assert.equal(pages(475).find(p => p.line.includes('まっしろな　き')).effect, 'snowOak');
-  assert.deepEqual(pages(14).slice(11, 13).map(p => p.effect), ['treeShadow', 'oak']);
-  const glasses = pages(19);
-  assert.match(glasses[0].line, /かけた　めがね/);
-  assert.equal(glasses[0].prop, null);
-  assert.ok(glasses.every(p => p.glasses));
-  assert.equal(pages(1)[3].prop, 'かがみ');
-});
-
 test('counted objects, colors, tree silhouette and worn glasses reach the canvas', async t => {
-  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  const scenes = [[1, 15], [10, 14], [68, 7], [9, 16], [7, 16], [44, 14], [14, 12], [19, 1]]
-    .concat([[5, 11], [5, 12], [31, 17], [31, 18], [871, 7], [69, 8]])
-    .map(([seed, n]) => [generateBook(model, [], stream(seed)).pages[n - 1], n - 1]);
+  const scenes = [
+    scene('hangingSeed'), scene('leafSeed'), scene('seedStar'), scene('fruitPair'),
+    scene('whiteBird'), scene('silverOak'), scene('treeShadow'), scene('glasses', { pose: 'wave' }),
+    ...['left', 'close', 'right'].map(side => scene('sprout', { side })),
+    scene('sprout', { pose: 'wave' }), scene('sprout', { pose: 'give' }), scene('seed'),
+  ].map((s, i) => [s, i]);
   const { page } = await open(t);
   const result = await page.evaluate(async scenes => {
     const { paint } = await import('./art.mjs');
@@ -994,15 +778,10 @@ test('counted objects, colors, tree silhouette and worn glasses reach the canvas
 });
 
 test('three ants cross the branch and only the last leap puts two carp in the sky', async t => {
-  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  function spreads(seed) {
-    const { pages } = generateBook(model, [], stream(seed));
-    return [0, 1, pages.length - 2, pages.length - 1].map(i => [pages[i], i]);
-  }
-  const ants = spreads(70), carp = spreads(69);
-  assert.match(ants[0][0].line, /さんびきの　あり/);
-  assert.match(carp[2][0].line, /こいの　かたちの　たこ/);
-  assert.match(carp[3][0].line, /そらに　にひき/);
+  const spreads = effects => effects.map((effect, i) =>
+    [scene(effect, { pose: ['wave', 'look', 'give', 'wave'][i] }), i]);
+  const ants = spreads(['ants', 'ants', 'antBridge', 'antBridge']);
+  const carp = spreads(['pondCarp', 'pondCarp', 'carpKite', 'carpLeap']);
   const { page } = await open(t);
   const result = await page.evaluate(async ({ ants, carp }) => {
     const { paint } = await import('./art.mjs');
@@ -1241,5 +1020,5 @@ test('a pre-illustration shelf book opens byte-for-byte without portrait or stor
     new Uint8Array(await window.images.get(image.src).arrayBuffer()));
   assert.ok(oldImage.equals(bytes));
   assert.equal(await page.textContent('article p'), 'もり');
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v4.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v5.bin'));
 });
