@@ -1,8 +1,12 @@
-# Japanese picture books generated with a GRU
+# Historical v5 Japanese picture books generated with a GRU
+
+[V6](picture-book-v6.md) supersedes this model. Use
+[revision 610a99d](https://github.com/takahirox/sandbox/tree/610a99d784c40089632315f310a21c3663756459)
+for the following code, weights and reproduction steps.
 
 For [#90](https://github.com/takahirox/sandbox/issues/90), the
 [reader](ai-picture-book.md) runs a Japanese language model locally.
-The shipped [weights](../projects/ai-picture-book/story-v5.bin) are 455,819 bytes.
+The shipped [weights](https://github.com/takahirox/sandbox/blob/610a99d784c40089632315f310a21c3663756459/projects/ai-picture-book/story-v5.bin) are 455,819 bytes.
 
 ## From books to weights
 

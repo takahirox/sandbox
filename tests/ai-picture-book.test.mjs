@@ -6,13 +6,16 @@ import { previewServer } from '../scripts/capture_screenshots.mjs';
 import { prepare, portraitFile, stream } from '../scripts/ai-picture-book/sample.mjs';
 import { effects, generateBook, loadModel, modelByteLimit, modelURL, places, props } from '../projects/ai-picture-book/model.mjs';
 
-test('the shipped GRU samples personalized, illustrated pages within the reading bounds', async () => {
+test('the shipped Transformer samples personalized, illustrated pages within the reading bounds', async () => {
   const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
   const recent = [];
   for (const seed of [1, 2, 3]) {
     const book = generateBook(model, recent, stream(seed));
     assert.ok(book.pages.length >= 16 && book.pages.length <= 24);
     assert.match(book.pages.at(-1).line, /。$/u);
+    const whole = book.pages.map(p => p.line).join('').replace(/[　…]/gu, '');
+    assert.ok(whole.includes(book.title));
+    assert.equal(whole.split('「').length, whole.split('」').length);
     assert.equal(new Set(book.pages.map(p => p.line)).size, book.pages.length);
     assert.ok(!recent.includes(book.titleId));
     recent.push(book.titleId);
@@ -20,22 +23,40 @@ test('the shipped GRU samples personalized, illustrated pages within the reading
     assert.ok(book.pages[0].line.includes('$H'));
     for (const p of book.pages) {
       assert.equal(p.friend, book.friend);
-      assert.match(p.line.replaceAll('$H', 'そら'), /^[ぁ-んー、。　…]{7,52}$/u);
+      assert.match(p.line.replaceAll('$H', 'そら'), /^[ぁ-んー「」、。！？　…]{7,52}$/u);
       assert.ok(places.includes(p.place));
       assert.ok(p.effect === 'item' ? props.includes(p.prop) : effects.includes(p.effect));
     }
   }
 });
 
-test('a full stop must come from the neural output layer', async () => {
+test('both sentence stops and the end of the book come from the neural output layer', async () => {
   const bytes = Uint8Array.from(await readFile(modelURL));
   const view = new DataView(bytes.buffer);
   const vocab = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + view.getUint32(4, true))));
   const stop = vocab.findIndex(([word]) => word === '。');
   assert.ok(stop > 3);
-  // QGR1 ends in one float32 output bias per token. Suppressing this
+  // QT01 ends in one float32 output bias per token. Suppressing this
   // particular logit must prevent completion even with the same RNG.
-  view.setFloat32(bytes.length - (vocab.length - stop) * 4, -1000, true);
+  for (const id of [stop, vocab.indexOf('<end>')]) {
+    const offset = bytes.length - (vocab.length - id) * 4;
+    const bias = view.getFloat32(offset, true);
+    view.setFloat32(offset, -1000, true);
+    assert.equal(loadModel(bytes.buffer).generate(stream(1)), null);
+    view.setFloat32(offset, bias, true);
+  }
+});
+
+test('a matching teacher fingerprint vetoes a completed neural sample', async () => {
+  const bytes = Uint8Array.from(await readFile(modelURL));
+  const view = new DataView(bytes.buffer);
+  const start = 12 + view.getUint32(4, true);
+  assert.equal(view.getUint32(start, true), 80);
+  const book = loadModel(bytes.buffer).generate(stream(1));
+  const text = book.pages.map(p => p.line).join('').replaceAll(book.friend, '$F').replace(/[　…。、「」！？]/gu, '');
+  let hash = 2166136261;
+  for (const c of text) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619);
+  view.setUint32(start + 4, hash, true);
   assert.equal(loadModel(bytes.buffer).generate(stream(1)), null);
 });
 
@@ -77,12 +98,12 @@ async function open(t, init, model) {
     const file = url.pathname.slice(root.length);
     if (url.origin !== preview.origin || !url.pathname.startsWith(root) || url.search
         || !['', 'app.mjs', 'shelf.mjs', 'portrait.mjs', 'character.mjs', 'art.mjs', 'style.css',
-          'limits.mjs', 'model.mjs', 'worker.mjs', 'story-v5.bin', 'narration.mjs'].includes(file) || req.method() !== 'GET') {
+          'limits.mjs', 'model.mjs', 'worker.mjs', 'story-v6.bin', 'narration.mjs'].includes(file) || req.method() !== 'GET') {
       errors.push('unexpected network request');
       return route.abort();
     }
     paths.push(file);
-    if (model && file === 'story-v5.bin') return model(route);
+    if (model && file === 'story-v6.bin') return model(route);
     if (file === 'worker.mjs') {
       // Fix only the worker's random stream, still running the real trained weights.
       const response = await route.fetch();
@@ -351,7 +372,7 @@ test('local portrait, literal name, turns, rotation, atomic save, reload without
   await page.click('#prev');
   await page.click('#save');
   await page.getByText('ほぞんずみ').waitFor();
-  assert.equal(paths.filter(path => path === 'story-v5.bin').length, 1);
+  assert.equal(paths.filter(path => path === 'story-v6.bin').length, 1);
   const savedKeys = await page.evaluate(async () => {
     const shelf = await import('./shelf.mjs');
     const [cover] = await shelf.list();
@@ -367,7 +388,7 @@ test('local portrait, literal name, turns, rotation, atomic save, reload without
   await page.click('.cover');
   assert.deepEqual(await snapshot(page), first);
   assert.ok(await page.isDisabled('#save'));
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v5.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v6.bin'));
   await page.click('#library');
   page.once('dialog', d => d.dismiss());
   await page.click('.remove');
@@ -606,7 +627,7 @@ test('a full shelf lets the reader free space and explicitly save the same illus
   await page.click('#library');
   await page.getByRole('button', { name: title, exact: true }).click();
   await narrateAll(page, original.map(([line]) => line));
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v5.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v6.bin'));
 });
 
 test('denied camera, bad file and canceled decode allow local recovery', async t => {
@@ -1020,5 +1041,5 @@ test('a pre-illustration shelf book opens byte-for-byte without portrait or stor
     new Uint8Array(await window.images.get(image.src).arrayBuffer()));
   assert.ok(oldImage.equals(bytes));
   assert.equal(await page.textContent('article p'), 'もり');
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v5.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v6.bin'));
 });
