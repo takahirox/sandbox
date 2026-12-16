@@ -110,8 +110,12 @@ marker. The illustrations can still include an animal when the prose
 doesn't mention one.
 
 Before ranking, the decoder checks explicit speakers on adjacent
-question and answer tags, some common verb inflections and the order of
-actions involving the same object. For example, it treats 船を作りました
+question and answer tags, whether the tag precedes or follows the quote.
+It rejects a child calling out to a second copy of the child. For a
+nearby participant introduced with 近くにいる or そばにいた, it checks
+the preceding sentence's subject if the current one is omitted.
+It also checks some common verb inflections and the order of actions
+involving the same object. For example, it treats 船を作りました
 and 船が完成しました as two descriptions of completion. A decision to
 build the boat may precede completion. A spoken wish doesn't count as
 building it. A restart cue such as 再び allows another attempt. These
@@ -133,7 +137,7 @@ The main thread handles name substitution, drawing, speech and storage.
 
 ## What changed in the books
 
-**The revised decoder removes the four reported failures. V6 still
+**The revised decoder rejects all six reported proposals. V6 still
 has the stronger individual reveals and more dependable cause and
 effect.** I prefer v7 for the range of stories across many readings,
 with an adult preview. I would not claim it has surpassed v6 in overall
@@ -143,9 +147,9 @@ connection between them.
 
 ### Complete comparisons
 
-I read [all 28 pairs](picture-book-v7-samples.md). Seeds 1–6 are
-independent. Each of 9401–9406, 1501–1510 and 2601–2606 starts a
-separate session excluding the last six successful titles. The last
+The [30 pairs](picture-book-v7-samples.md) include eight independent
+draws from seeds 1–6, 18 and 50. Each of 9401–9406, 1501–1510 and
+2601–2606 starts a separate session excluding the last six successful titles. The last
 session was new to this comparison. There is no free-text prompt.
 Both models receive the same seeds, but pick their own titles. Names
 are inserted locally after generation. Changing the portrait changes
@@ -160,6 +164,16 @@ the artwork.
   already contain the visitor from the waves and the trip to a festival
   in an old town, respectively. The shift from collecting shells to
   sharing the sound of the waves in 3 is a small variation.
+* **Role collisions.** Only seeds 18 and 50 changed in the 64 independent
+  draws. In the second proposal for 18 the child asked “Who are you?”
+  and answered their own question. In the fourth for 50 the child called
+  out to another child with the same name. Both now fail before ranking.
+  In 18 a snow spirit
+  speaks to the child, who rolls up snow and sees a path appear. The
+  ending leaves the scenery to the imagination. In 50 the child and a
+  talking tree are distinct, but a plan to retrieve a hat turns into
+  making one with a stick. V6's shifting cloud shapes and the shell left
+  by a visiting wave give both stories clearer payoffs.
 * **9401–9406.** The invented ひこうかない from the first v7 run
   is gone. In 9405 a lonely butterfly gets a direct, kind answer,
   「わたしが ともだちに なろう！」. In 9406 the snowman is built
@@ -209,13 +223,13 @@ SequenceMatcher statistic. I recomputed both sets.
 | Median nearest teacher similarity | 86.5% | 51.2% |
 | Maximum nearest teacher similarity | 99.1% | 64.5% |
 | Books reaching 80% similarity to a teacher | 44 | 0 |
-| Median similarity to nearest other draw | 74.9% | 44.6% |
+| Median similarity to nearest other draw | 74.9% | 44.8% |
 | Maximum similarity to another draw | 97.2% | 52.7% |
 
 The reference sets are v6's 80 dedicated examples and v7's entire
 68,137 plus 10,826 shortened training versions. No exact matches were
 found. All 64 v7 action lists differed from each other and from the
-training lists. **17 of 64** shared the three-action signature with
+training lists. **18 of 64** shared the three-action signature with
 training. Only one predicted topic and detail pair was absent from
 both training stages. The first v7 decoder had 27 titles and a median
 nearest training similarity of 50.5%. The revised ranking retains much
@@ -261,8 +275,8 @@ network load or slower CPU could exceed the 15-second deadline.
 | [そらと かい](picture-book-v7-2.jpg) | 16 | 1 | 28.4 | 439.3 | 783.0 |
 | [そらと なみ](picture-book-v7-3.jpg) | 16 | 1 | 28.6 | 449.9 | 799.8 |
 
-Across the 64 independent draws the decoder used 220 attempts, with
-ten books using all eight. I also ran seed 2 alone in a fresh Chromium
+Across the 64 independent draws the decoder used 218 attempts, with
+nine books using all eight. I also ran seed 2 alone in a fresh Chromium
 session to exercise all eight attempts. That 16-page book took 3471.3 ms
 for inference and 3867.4 ms from click to paint. V6's local measurements
 were 219–231 ms of inference. The revised shell story has an audible
@@ -304,11 +318,13 @@ node "$p/evaluate.mjs" _site --samples
 
 ## Pre-merge checks
 
-All 23 Python tests and 35 picture-book Node tests passed, including
+All 23 Python tests and 38 picture-book Node tests passed, including
 the browser checks for local-only requests, cancellation, corrupt weights,
 storage, narration, layout and legacy saved books. The full site build
 succeeded. The built asset matched the source digest. The separate
-three-book smoke test above used the built site.
+three-book smoke test above used the built site. In fresh Chromium
+sessions on the rebuilt site, all 16 pages of seed 18 and all 18 pages
+of seed 50 matched the independent draws after substituting そら.
 
 ## After merge
 

@@ -19,6 +19,43 @@ test('a dialogue turn cannot give the same speaker both sides of a question', ()
   assert.ok(!conflict('小鳥 は 驚い た 。 $H が 小鳥 を 助け まし た 。'));
 });
 
+test('the speaker tag can precede or follow either line of dialogue', () => {
+  for (const question of [
+    '「 あなた は 誰 ？ 」 と $H は 聞き まし た 。 ',
+    '$H は 尋ね た 。 「 あなた は 誰 ？ 」 ',
+  ]) {
+    for (const reply of [
+      '$H は 答え まし た 。 「 雨 だ よ ！ 」',
+      '「 雨 だ よ ！ 」 と $H が 答え た 。',
+      '$H は 、 「 雨 だ よ ！ 」 と 答え た 。',
+    ]) {
+      assert.ok(conflict(question + reply));
+      assert.ok(!conflict(question + reply.replace('$H', '$F')));
+    }
+  }
+});
+
+test('calling to someone nearby needs a second participant', () => {
+  const call = 'そこで 、 近く に いる $H に 声 を かけ まし た 。';
+  assert.ok(conflict('$H は びっくり し た 。 ' + call));
+  assert.ok(!conflict('$F は びっくり し た 。 ' + call));
+  assert.ok(!conflict('$H は びっくり し た 。 ' + call.replace('$H', '$F')));
+  assert.ok(conflict('$H は 近く に い た $H に 話しかけ た 。'));
+  assert.ok(conflict('$H は $H に 近づい た 。'));
+  assert.ok(!conflict('$H は 走っ た 。 近く に いる $H に $F が 声 を かけ た 。'));
+  assert.ok(!conflict('$H は 近く に い た 。 $F は $H に 話しかけ た 。'));
+  assert.ok(!conflict('$H は 走っ た 。 $F は 近く に いる $H に 声 を かけ た 。'));
+});
+
+test('the two independent draws with duplicate child roles never reach ranking', async () => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  for (const [seed, attempt] of [[18, 2], [50, 4]]) {
+    const random = stream(seed);
+    for (let i = 1; i < attempt; i++) model.generate(random);
+    assert.equal(model.generate(random), null, `seed ${seed}`);
+  }
+});
+
 test('an achievement may follow a plan or failed attempt, but cannot restart without a new event', () => {
   const built = '雪だるま を 作り まし た 。 ';
   const completed = '雪だるま が でき まし た 。';

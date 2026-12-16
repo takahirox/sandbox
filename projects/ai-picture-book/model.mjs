@@ -308,11 +308,30 @@ function readings(tokens) {
   return result;
 }
 
+const asks = /^(?:聞き|聞い|聞く|尋ね|尋ねる|たずね)$/;
+const answers = /^(?:答え|答える|こたえ|返し)$/;
+
+// A complete tag can introduce the quote (魚は答えました。「…」).
+// Otherwise the speaker alone may precede it (魚は「…」と答えた).
+function beforeQuote(words, end, lastTag) {
+  let verb;
+  if (words[end - 1] === '。') {
+    end--;
+    if (words[end - 1] === 'た') end--;
+    if (words[end - 1] === 'まし' || words[end - 1] === 'ます') end--;
+    verb = words[--end];
+    // Don't reuse the preceding quote's trailing tag for this turn.
+    if (end === lastTag || !(asks.test(verb) || answers.test(verb))) return {};
+  }
+  if (words[end - 1] === '、') end--;
+  return /^[はがも]$/.test(words[end - 1]) ? { speaker: words[end - 2], verb } : {};
+}
+
 // Inspect predicted words before pagination or name substitution. Keep speech
 // separate from narration: a character's wish isn't an accomplished action.
 export function hasNarrativeConflict(words) {
   const started = new Set(), made = new Set();
-  let speaker, asker, subject, quoted = false;
+  let quote, asker, lastTag, subject, previousSubject;
   for (let i = 0; i < words.length; i++) {
     const word = words[i], next = words[i + 1];
     // These stems take ます or たい, but need a sound change before た/て.
@@ -321,30 +340,44 @@ export function hasNarrativeConflict(words) {
         && /^(?:いき|行き|帰り|走り|作り|なり|歩き|聞き|書き|遊び|飛び|読み|泳ぎ|持ち|思い|笑い|歌い|驚き|喜び|呼び)$/.test(word)) return true;
 
     if (word === '「') {
-      subject = undefined;
-      quoted = true;
-      const end = words[i - 1] === '、' ? i - 1 : i;
-      speaker = /^[はがも]$/.test(words[end - 1]) ? words[end - 2] : undefined;
+      subject = previousSubject = undefined;
+      quote = beforeQuote(words, i, lastTag);
     }
-    if (word === '」') {
-      quoted = false;
-      let j = i + 1;
-      if (words[j] === 'と') j++;
-      if (words[j] === '、') j++;
-      if (/^[はがも]$/.test(words[j + 1])) {
-        speaker = words[j];
-        j += 2;
+    if (word === '」' && quote) {
+      let { speaker, verb } = quote;
+      quote = undefined;
+      if (!verb) {
+        let j = i + 1;
+        if (words[j] === 'と') j++;
+        if (words[j] === '、') j++;
+        if (/^[はがも]$/.test(words[j + 1])) {
+          speaker = words[j];
+          j += 2;
+          if (words[j] === '、') j++;
+        }
+        verb = words[j];
+        lastTag = j;
       }
-      if (speaker && speaker === asker && /^(?:答え|こたえ|返し)$/.test(words[j])) return true;
-      asker = /^(?:聞き|聞い|聞く|尋ね|たずね)$/.test(words[j]) ? speaker : undefined;
+      if (speaker && speaker === asker && answers.test(verb)) return true;
+      asker = asks.test(verb) ? speaker : undefined;
     }
-    if (quoted) continue;
+    if (quote) continue;
 
-    // A rescue needs a second participant. Only compare explicit roles
-    // within one sentence, never infer a subject for an omitted pronoun.
-    if (word === '。') subject = undefined;
+    if (word === '。') {
+      previousSubject = subject;
+      subject = undefined;
+    }
     if (word === 'が' || word === 'は') subject = words[i - 1];
     if (word === 'を' && subject && subject === words[i - 1] && /^助け/.test(next)) return true;
+    // そこで、近くにいる… can introduce an interlocutor in the next
+    // sentence. A new explicit subject takes precedence over the last one.
+    if (word === '$H' && (subject ?? previousSubject) === word) {
+      const interaction = words.slice(i + 1, i + 5).join('');
+      if (/^(?:に(?:声をかけ|話しかけ|近づ|出会|会い)|と(?:出会|一緒)|を(?:呼び|誘))/.test(interaction)) {
+        const location = words.slice(Math.max(0, i - 4), i).join('');
+        if (subject || /(?:近く|そば)に(?:いる|いた)$/.test(location)) return true;
+      }
+    }
 
     // Match the same object and action across inflections. Only a small
     // set of unambiguous predicates count. A goal or an unsuccessful
