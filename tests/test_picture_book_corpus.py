@@ -13,6 +13,7 @@ from audit import annotations, edits, middle
 from corpus import body, check, edition, key, manifest, split
 from train_events import fit, tokenize
 from train_prose import encode
+import stories
 sys.path.pop(0)
 
 
@@ -81,16 +82,42 @@ class StoryCorpus(unittest.TestCase):
         for row, line in zip(rows, lines):
             self.assertEqual([vocab[i] for i in row], ['<start>', '<finish>', bird, *line])
 
+    def test_whole_story_targets_and_splits(self):
+        rows = stories.editions()
+        self.assertGreater(len(rows), len(manifest()))
+        self.assertEqual(29, sum(r['split'] == 'test' for r in rows))
+        vocab = stories.SPECIAL + [('星', 'ほし', False), ('。', '。', True),
+                                   ('そ', 'そ', False), ('ら', 'ら', True)]
+        index = {w: i for i, w in enumerate(vocab)}
+        self.assertEqual(stories.encode([vocab[4], vocab[5], ('空', 'そら', False), vocab[5]], index),
+                         [1, 4, 4, 5, 6, 7, 5, 2])
+
+    def test_alternate_prefix_masks_only_the_conditioning_text(self):
+        from unittest.mock import Mock
+        star = ('星', 'ほし', False)
+        moon = ('月', 'つき', False)
+        stop = ('。', '。', True)
+        hero = ('$H', '$H', False)
+        vocab = stories.SPECIAL + [hero, star, moon, stop]
+        book = ('星', [hero, star, stop, moon, stop], [3])
+        alternate = ('星', [hero, moon, star, stop, star, stop], [4])
+        rng = Mock(random=lambda: 0, integers=lambda size: 0)
+        row, start = stories.target(book, alternate, {w: i for i, w in enumerate(vocab)}, rng)
+        self.assertEqual(len(row), stories.LIMIT + 1)
+        self.assertEqual([vocab[i] for i in row[:start+1]], ['<book>', star, hero, moon, star, stop])
+        self.assertEqual([vocab[i] for i in row[start+1:] if i], [moon, stop, '<end>'])
+
     def test_neural_export(self):
-        rows = manifest()
-        raw = (ROOT/'projects/ai-picture-book/story-v5.bin').read_bytes()
-        magic, length, width, hidden = struct.unpack_from('<4sIHH', raw)
-        self.assertEqual((magic, width, hidden), (b'QGR1', 128, 256))
+        rows = stories.editions()
+        raw = (ROOT/'projects/ai-picture-book/story-v6.bin').read_bytes()
+        magic, length, width, layers, heads = struct.unpack_from('<4sIHBB', raw)
+        self.assertEqual((magic, width, layers, heads), (b'QT01', 192, 4, 6))
         vocab = json.loads(raw[12:12+length])
-        self.assertEqual(vocab[:4], ['<unk>', '<start>', '<finish>', '<free>'])
-        allowed = set((ROOT/'scripts/ai-picture-book/reading-vocabulary.txt').read_text().split())
+        self.assertEqual(vocab[:4], stories.SPECIAL)
+        self.assertEqual(len(vocab), 4096)
         words = {word for word, kana, join in vocab[4:]}
-        self.assertTrue({'$H', '$F', 'は', '。', '見', 'た'} <= words <= allowed)
+        self.assertTrue({'$H', '$F', 'は', '。', '見', 'た', '「', '」'} <= words)
+        self.assertFalse((ROOT/'projects/ai-picture-book/teacher-stories.tsv').exists())
         self.assertNotIn(b'https://', raw)
         self.assertTrue(all(r['author'].encode() not in raw for r in rows))
         self.assertFalse((ROOT/'projects/ai-picture-book/works.jsonl').exists())

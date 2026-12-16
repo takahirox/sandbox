@@ -1,86 +1,130 @@
-// Adapted from the Sandbox kids-ai-quiz QGR1 CPU runtime (MIT).
-// A single autoregressive GRU layer, exported from torch.nn.GRU in r/z/n
-// order. Expand int8 rows once for fast scalar CPU inference in a worker.
 import { minPages, maxPages } from './limits.mjs';
 
-export const modelURL = new URL('./story-v5.bin', import.meta.url);
-export const modelByteLimit = 2 * 1024 * 1024;
+export const modelURL = new URL('./story-v6.bin', import.meta.url);
+export const modelByteLimit = 5 * 1024 * 1024;
 
+const context = 256;
+
+// QT01, row-wise int8 weights expanded once per worker. The dimensions
+// are fixed so a malformed header can't induce unbounded allocations.
 export function loadModel(buffer) {
   const data = new DataView(buffer);
-  if (buffer.byteLength > modelByteLimit || data.getUint32(0) !== 0x51475231) throw new Error('Unrecognized story model');
-  const metaSize = data.getUint32(4, true);
-  const width = data.getUint16(8, true);
-  const hidden = data.getUint16(10, true);
-  const vocab = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(buffer, 12, metaSize)));
-  if (!Array.isArray(vocab) || vocab.length > 4096 || width !== 128 || hidden !== 256
-      || vocab.slice(0, 4).join() !== '<unk>,<start>,<finish>,<free>'
-      || vocab.slice(4).some(word => !Array.isArray(word) || word.length !== 3 || typeof word[0] !== 'string' || typeof word[1] !== 'string'
-        || !/^(?:[ぁ-ん一-龥ー、。]+|\$[HF])$/u.test(word[0]) || typeof word[2] !== 'boolean'
-        || !/^(?:[ぁ-んー、。]+|\$[HF])$/u.test(word[1]))) {
-    throw new Error('Invalid story model dimensions');
-  }
+  const width = data.getUint16(8, true), depth = data.getUint8(10), heads = data.getUint8(11);
+  if (buffer.byteLength > modelByteLimit || data.getUint32(0) !== 0x51543031 ||
+      width !== 192 || depth !== 4 || heads !== 6) throw Error('Unrecognized story model');
+  const size = data.getUint32(4, true);
+  const vocab = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(buffer, 12, size)));
+  if (!Array.isArray(vocab) || vocab.length !== 4096 ||
+      vocab.slice(0, 4).join() !== '<pad>,<book>,<end>,<untitled>' ||
+      vocab.slice(4).some(w => !Array.isArray(w) || w.length !== 3
+        || typeof w[0] !== 'string' || typeof w[1] !== 'string' || typeof w[2] !== 'boolean'
+        || !/^(?:[ぁ-んァ-ヶ一-龥々ー「」、。！？]+|\$[HF])$/u.test(w[0])
+        || !/^(?:[ぁ-んー「」、。！？]+|\$[HF])$/u.test(w[1]))) throw Error('Invalid vocabulary');
 
-  let offset = 12 + metaSize;
-  let numericBytes = 0;
-  function floats(size) {
-    const values = new Float32Array(size);
-    for (let i = 0; i < size; i++, offset += 4) values[i] = data.getFloat32(offset, true);
-    numericBytes += values.byteLength;
-    return values;
+  let offset = 12 + size, numericBytes = 0;
+  function array(n) {
+    numericBytes += n * 4;
+    return new Float32Array(n);
   }
-
+  function floats(n) {
+    const a = array(n);
+    for (let i = 0; i < n; i++, offset += 4) a[i] = data.getFloat32(offset, true);
+    return a;
+  }
   function matrix(rows, columns) {
+    const weights = array(rows * columns);
     const scales = floats(rows);
-    numericBytes -= scales.byteLength; // Only the expanded weights are retained.
-    const weights = new Float32Array(rows * columns);
-    for (let row = 0; row < rows; row++) {
-      for (let col = 0; col < columns; col++, offset++) {
-        weights[row * columns + col] = scales[row] * data.getInt8(offset);
-      }
+    numericBytes -= scales.byteLength;
+    for (let r = 0, i = 0; r < rows; r++) {
+      for (let j = 0; j < columns; j++) weights[i++] = data.getInt8(offset++) * scales[r];
     }
-    numericBytes += weights.byteLength;
     return weights;
   }
 
-  const gates = 3 * hidden;
+  const count = data.getUint32(offset, true);
+  if (count > 4096) throw Error('Invalid fingerprint count');
+  offset += 4;
+  const copies = new Set();
+  for (let i = 0; i < count; i++, offset += 4) copies.add(data.getUint32(offset, true));
+
   const embedding = matrix(vocab.length, width);
-  const inputWeights = matrix(gates, width);
-  const recurrentWeights = matrix(gates, hidden);
-  const inputBias = floats(gates);
-  const recurrentBias = floats(gates);
-  const outputWeights = matrix(vocab.length, hidden);
-  const outputBias = floats(vocab.length);
-  if (offset !== data.byteLength) throw new Error('Unexpected story model length');
+  const layers = Array.from({ length: depth }, () => ({
+    norm: floats(width), qkv: matrix(3 * width, width), out: matrix(width, width),
+    pre: floats(width), up: matrix(3 * width, width), down: matrix(width, 3 * width),
+    keys: array(context * width), values: array(context * width),
+  }));
+  const final = floats(width), head = matrix(vocab.length, width), bias = floats(vocab.length);
+  if (offset !== data.byteLength) throw Error('Unexpected story model length');
 
-  const state = new Float32Array(hidden);
-  const input = new Float32Array(gates);
-  const recurrent = new Float32Array(gates);
-  const logits = new Float32Array(vocab.length);
-  numericBytes += state.byteLength + input.byteLength + recurrent.byteLength + logits.byteLength;
+  const x = array(width), normalized = array(width), wide = array(3 * width);
+  const attended = array(width), scores = array(context), logits = array(vocab.length);
+  const dim = width / heads;
+  function norm(scale) {
+    let sum = 0;
+    for (let i = 0; i < width; i++) sum += x[i] * x[i];
+    const inv = 1 / Math.sqrt(sum / width + 1e-5);
+    for (let i = 0; i < width; i++) normalized[i] = x[i] * inv * scale[i];
+  }
 
-  function project(out, weights, bias, vector, start, columns) {
-    for (let row = 0; row < out.length; row++) {
-      let sum = bias[row];
-      const offset = row * columns;
-      for (let i = 0; i < columns; i++) sum += weights[offset + i] * vector[start + i];
-      out[row] = sum;
+  // Each head reads only its prefix, including the new key and value.
+  // Restarting at position zero makes the previous book inaccessible.
+  function attention(layer, pos) {
+    const { keys, values } = layer;
+    const start = pos * width;
+    for (let j = 0; j < width; j += 2) {
+      const angle = pos * 10000 ** (-(j % dim) / dim);
+      const c = Math.cos(angle), s = Math.sin(angle);
+      const q = wide[j], k = wide[width + j];
+      wide[j] = q * c - wide[j + 1] * s;
+      wide[j + 1] = q * s + wide[j + 1] * c;
+      keys[start + j] = k * c - wide[width + j + 1] * s;
+      keys[start + j + 1] = k * s + wide[width + j + 1] * c;
+    }
+    values.set(wide.subarray(2 * width), start);
+    attended.fill(0);
+    for (let h = 0; h < width; h += dim) {
+      let max = -Infinity;
+      for (let t = 0; t <= pos; t++) {
+        let dot = 0;
+        for (let j = h; j < h + dim; j++) dot += wide[j] * keys[t * width + j];
+        scores[t] = dot / Math.sqrt(dim);
+        max = Math.max(max, scores[t]);
+      }
+      let sum = 0;
+      for (let t = 0; t <= pos; t++) {
+        const p = Math.exp(scores[t] - max);
+        sum += p;
+        for (let j = h; j < h + dim; j++) attended[j] += p * values[t * width + j];
+      }
+      for (let j = h; j < h + dim; j++) attended[j] /= sum;
     }
   }
 
-  function step(token) {
-    project(input, inputWeights, inputBias, embedding, token * width, width);
-    project(recurrent, recurrentWeights, recurrentBias, state, 0, hidden);
-    for (let i = 0; i < hidden; i++) {
-      const r = 1 / (1 + Math.exp(-input[i] - recurrent[i]));
-      const z = 1 / (1 + Math.exp(-input[hidden + i] - recurrent[hidden + i]));
-      const candidate = Math.tanh(input[2 * hidden + i] + r * recurrent[2 * hidden + i]);
-      state[i] = (1 - z) * candidate + z * state[i];
+  function step(token, pos) {
+    x.set(embedding.subarray(token * width, (token + 1) * width));
+    for (const layer of layers) {
+      norm(layer.norm);
+      project(wide, layer.qkv, normalized);
+      attention(layer, pos);
+      project(x, layer.out, attended, x);
+      norm(layer.pre);
+      project(wide, layer.up, normalized);
+      for (let i = 0; i < wide.length; i++) wide[i] /= 1 + Math.exp(-wide[i]);
+      project(x, layer.down, wide, x);
     }
-    project(logits, outputWeights, outputBias, state, 0, hidden);
+    norm(final);
+    project(logits, head, normalized, bias);
+    return logits;
   }
+  return { numericBytes, generate: sampler(vocab, step, copies) };
+}
 
-  return { numericBytes, generate: sampler(vocab, state, step, logits) };
+function project(out, weights, input, residual) {
+  for (let r = 0, i = 0; r < out.length; r++) {
+    let sum = residual ? residual[r] : 0;
+    for (let j = 0; j < input.length; j++) sum += weights[i++] * input[j];
+    out[r] = sum;
+  }
 }
 
 export function generateBook(model, recent, random = Math.random) {
@@ -104,13 +148,19 @@ const cues = {
   光: 'shine', 太陽: 'shine', 星: 'stars', 月: 'moon', 鳥: 'bird', 小鳥: 'bird',
   木: 'oak', 枝: 'oak', 葉: 'oak', 林: 'oak', 森: 'oak', 海: 'wave', 波: 'wave', 船: 'ふね',
   時計: 'clock', 町: 'clear', 手紙: 'てがみ', 雪: 'snow', 水: 'stream', 川: 'stream',
+  種: 'singleSeed', 芽: 'sprout', 影: 'shadow', 本: 'ほん', 風船: 'ふうせん', パン: 'ぱん',
+  鈴: 'すず', 虹: 'rainbow', 貝: 'かい', 砂: 'wave', 庭: 'clear', 糸: 'bird',
   道: 'path', 夢: 'sleep', 帽子: 'ぼうし', 魚: 'fish', 山: 'path', 池: 'stream',
 };
 const locations = { 町: 'まち', 村: 'まち', 雪: 'ゆきやま', 海: 'うみべ', 船: 'うみべ',
-  木: 'もり', 森: 'もり', 林: 'もり', 花: 'はなばたけ', 道: 'おか', 山: 'おか', 川: 'おか' };
+  波: 'うみべ', 砂: 'うみべ', 木: 'もり', 森: 'もり', 林: 'もり', 花: 'はなばたけ', 道: 'おか', 山: 'おか', 川: 'おか' };
 
 function actionCue(text) {
-  if (/眠/.test(text)) return 'sleep';
+  if (/足あと|あしあと/.test(text)) return 'tracks';
+  if (/ちりん|ちくたく|ぐうっ/.test(text)) return 'notes';
+  if (/台所|だいどころ|おやつ/.test(text)) return 'meal';
+  if (/心配|しんぱい|困っ/.test(text)) return 'clear';
+  if (/おやすみ|眠|寝/.test(text)) return 'sleep';
   if (/歌|うたっ|笛|鳴い|聞こえ/.test(text)) return 'notes';
   if (/歩|走/.test(text)) return 'path';
   if (/輝|照らし/.test(text)) return 'shine';
@@ -120,217 +170,159 @@ function actionCue(text) {
 }
 
 function illustrate(pages, title, friend, random) {
-  let place = locations[title] || 'おか', night = false, raining = false;
+  let place = locations[title] || 'おか';
+  let night = ['月', '星'].includes(title), raining = false;
   let previous;
   return pages.map(({ line, words }) => {
     const text = words.join('');
     place = locations[words.find(w => locations[w])] || place;
     const cue = /白い(小鳥|鳥)/.test(text) ? 'whiteBird'
       : /青い花/.test(text) ? 'あおいはな'
-      : cues[words.find(w => cues[w])] || previous || actionCue(text) || cues[title];
+      : cues[words.find(w => cues[w])] || actionCue(text) || previous || cues[title];
     previous = line.endsWith('…') ? cue : null;
     if (/夜|晩/.test(text) || ['moon', 'stars'].includes(cue)) night = true;
     if (/朝|太陽/.test(text)) night = false;
-    if (cue === 'rain') raining = true;
-    if (['moon', 'stars', 'shine', 'snow'].includes(cue)) raining = false;
+    if (cue === 'rain' && text.includes('雨')) raining = true;
+    if (/雨がや|雨あがり|晴れ/.test(text) || ['moon', 'stars', 'shine', 'snow'].includes(cue)) raining = false;
     const prop = props.includes(cue) ? cue : null;
     const pose = /飛/.test(text) ? 'fly' : /歩|走|行|帰/.test(text) ? 'run'
-      : /持|あげ|くれ/.test(text) ? 'give' : /笑|遊|喜/.test(text) ? 'jump'
-      : /いっ|やってき|びっくり/.test(text) ? 'wave' : 'look';
+      : /持|あげ|くれ|手を|てをつな/.test(text) ? 'give' : /笑|遊|喜|跳|ゆら/.test(text) ? 'jump'
+      : /「|言い|うたい|歌|やってき|びっくり|ちくたく/.test(text) || cue === 'notes' ? 'wave' : 'look';
     return { line, friend, place, pose, night, raining, prop, effect: prop ? 'item' : cue,
       side: ['left', 'close', 'right'][Math.floor(random() * 3)] };
   });
 }
 
-// Select among the neural logits with a relative probability cutoff.
+// Paginate only after the model predicts the end of the book. Minimize
+// awkward turns over the whole sequence, keeping attached particles,
+// inflections and punctuation with their heads.
+function paginate(tokens, friend) {
+  const groups = [];
+  for (const [word, kana, join] of tokens) {
+    const prev = groups.at(-1);
+    const line = kana === '$F' ? friend : kana;
+    // IPADIC sometimes attaches the first kana of a noun to な.
+    // Move the boundary without changing any predicted characters.
+    if (prev?.line.endsWith('なか') && kana === 'けら') {
+      prev.line = prev.line.slice(0, -1);
+      groups.push({ line: 'か' + line, words: [word] });
+    } else if (prev && (join || prev.line.endsWith('「'))) {
+      prev.line += line;
+      prev.words.push(word);
+    } else groups.push({ line, words: [word] });
+  }
+  const n = groups.length;
+  const best = Array.from({ length: maxPages + 1 }, () => Array(n + 1));
+  best[0][0] = { cost: 0 };
+  for (let i = 0; i < n; i++) {
+    let text = '';
+    for (let j = i + 1; j <= n; j++) {
+      text += (text ? '　' : '') + groups[j - 1].line;
+      if (text.length > 34) break;
+      const stop = /[。」！？]$/u.test(text);
+      const line = stop ? text : text.replace(/、$/, '') + '…';
+      if (line.length < 7 || line.endsWith('「…') || line.replaceAll('$H', 'x'.repeat(12)).length > 52) continue;
+      const cost = ((line.length - 13) / 5) ** 2 + (stop ? 0 : text.endsWith('、') ? 1 : 3)
+        + (text.slice(0, -1).includes('。') ? 2 : 0)
+        + (text.includes('「') && !text.includes('」') ? 2 : 0);
+      for (let p = 1; p <= maxPages; p++) {
+        const prev = best[p - 1][i];
+        if (prev && (!best[p][j] || prev.cost + cost < best[p][j].cost)) {
+          best[p][j] = { cost: prev.cost + cost, line, start: i };
+        }
+      }
+    }
+  }
+  let count;
+  for (let p = minPages; p <= maxPages; p++) {
+    if (best[p][n] && (!count || best[p][n].cost < best[count][n].cost)) count = p;
+  }
+  if (!count) return null;
+  const pages = [];
+  for (let j = n; count; count--) {
+    const { line, start } = best[count][j];
+    pages.push({ line, words: groups.slice(start, j).flatMap(g => g.words) });
+    j = start;
+  }
+  return pages.reverse();
+}
+
+// Sample relative to the best logit, so low probability continuations
+// cannot swamp the main alternatives in a large vocabulary.
 function sample(logits, ids, random, temperature) {
   let max = -Infinity;
-  for (const i of ids) max = Math.max(max, logits[i]);
-  let total = 0;
-  for (const i of ids) {
-    const delta = logits[i] - max;
-    total += logits[i] = delta < -3.5 ? 0 : Math.exp(delta / temperature);
+  for (const id of ids) max = Math.max(max, logits[id]);
+  let sum = 0;
+  for (const id of ids) {
+    const delta = (logits[id] - max) / temperature;
+    sum += logits[id] = delta < -4 ? 0 : Math.exp(delta);
   }
-  let draw = random() * total;
-  for (const i of ids) {
-    draw -= logits[i];
-    if (draw < 0) return [i, Math.log(logits[i] / total)];
+  let draw = random() * sum;
+  for (const id of ids) {
+    draw -= logits[id];
+    if (draw < 0) return [id, Math.log(sum / logits[id])];
   }
   throw Error('Invalid distribution');
 }
 
-// Keep particles and inflections with their heads. Split long sentences near a pause.
-function paginate(tokens, friend) {
-  const pages = [];
-  const groups = [];
-  for (const [word, kana, join] of tokens) {
-    if (groups.length && (join || word === '、')) {
-      groups.at(-1).line += kana;
-      groups.at(-1).words.push(word);
-    } else groups.push({ line: kana, words: [word] });
-  }
-  function page(chunk, end) {
-    const line = (chunk.map(g => g.line).join('　').replace(/、$/, '') + end).replaceAll('$F', friend);
-    pages.push({ line, words: chunk.flatMap(g => g.words) });
-  }
-  const length = groups.reduce((n, g) => n + g.line.length + 1, 0);
-  if (length >= 16) {
-    let left = 0, best = Infinity, split;
-    for (let i = 0; i < groups.length - 1; i++) {
-      left += groups[i].line.length + 1;
-      const cost = Math.abs(length / 2 - left) - (groups[i].line.endsWith('、') ? 5 : 0);
-      if (left >= 8 && length - left >= 8 && cost < best) {
-        split = i + 1;
-        best = cost;
-      }
+// Compare only complete normalized readings, before substituting a name
+// or animal. These one-way checks can reject a book, never supply prose.
+function fingerprint(tokens) {
+  let hash = 2166136261;
+  for (const [, kana] of tokens) {
+    for (const c of kana) {
+      if (!'　…。、「」！？'.includes(c)) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619);
     }
-    if (split) page(groups.splice(0, split), '…');
   }
-  page(groups, '。');
-  return pages;
+  return hash >>> 0;
 }
 
-// Reject fragments, doubled particles, repeated phrases and common broken
-// constructions. This is a limited fluency check, not a Japanese parser.
-function readable(text) {
-  return /(?:ました|ます|です|でした)$/.test(text)
-    && !/(.{2,})\1|[はが].+[はが]/.test(text)
-    && !/([のがにをは])、?\1|(を|へ|の中|の上).+\2/.test(text)
-    && !/をきま|を来ま|のときを|姿が見て|それになっ|にきき|に聞き|いつもの上|ときの喜|では|にも|なの|にして|のを|[てで][いき]って|[声家木音山川空道]が、?いま/.test(text)
-    && !/、[をはがのにか]|ではし|の上を見|声が.*見|[白青赤]い.*[白青赤]い/.test(text)
-    && !/ので|であり|といっ|の.+の.+の|思いま|思って|になり|とて|[のに]は|[をがは]して/.test(text)
-    && !/^(?:これ|それ)[がはを]|^(?:その|この|あの)、|\$[HF][のが]\$/.test(text);
-}
-
-// Rank only newly sampled sentences. Prefer concrete actions, a recurring
-// subject and a gentle ending. Penalize repetition outside polite endings.
-function rank(candidate, book, first, last) {
-  const { text, tokens, ids, logp, chunks } = candidate;
-  const { history, familiar, titleId } = book;
-  let score = 1.8 * logp / ids.length - .3 * Math.abs(8 - ids.length);
-  // Favor short clauses with a single predicate and few modifiers.
-  const heads = tokens.filter(([word, , join]) => !join && word !== '、');
-  score -= .7 * Math.max(0, heads.length - 3);
-  if (/^(その|この|あの)(日|夜|とき|朝|晩)/.test(text)) score += .35;
-  if (/を.*(見|聞|ながめ|うたっ|探し|拾っ)|[でへ].*(遊|行|歩|帰)/.test(text)) score += .6;
-  for (const s of history) {
-    if (text.slice(-7) === s.slice(-7)) score -= 1;
-    for (let i = 0; i + 5 < text.length - 2; i++) {
-      if (s.includes(text.slice(i, i + 5))) score -= .3;
-    }
-  }
-  tokens.forEach(([word, , join], i) => {
-    if (!join && word.length >= 2 && !familiar.has(ids[i])) {
-      score -= .35 * history.filter(s => s.includes(word)).length;
-    }
-  });
-  if (chunks.length > 1) score += .3;
-  if (!first && text.startsWith(history.at(-1).slice(0, 2))) score -= .6;
-  if (ids.some(i => familiar.has(i))) score += .85;
-  if (ids.includes(titleId)) score += first ? 3 : last ? 1.5 : .5;
-  if (first && /そこ|これ|それ|そのとき/.test(text)) score -= 2;
-  if (/\$[HF]/.test(text)) score += .4;
-  if (/見|聞|歩|走|飛|遊|笑|喜|眠|帰|咲|歌|輝|光|行|降|吹|乗|うたっ|照らし|踊|ながめ|びっくり/.test(text)) score += .65;
-  if (/遊|笑|喜|美し|きれい|輝|光|咲|にこにこ|帰|眠/.test(text)) score += last ? 3 : .5;
-  if (/なっ|ありま|いまの|なりま|あって|そのとき|そして、また|からです/.test(text)) score -= .6;
-  // Discourage case mismatches and inanimate observers.
-  if (/上が|の中が|を、?(輝|咲|吹|喜|飛)|が、?見て|姿|の中を飛/.test(text)) score -= 1.5;
-  if (/[花海山川歌雲空月星木石草音声陽波夜][はが].*(見て|見ま|聞|歩|遊|ながめ)/.test(text)) score -= 1.5;
-  return score;
-}
-
-function sampler(vocab, state, step, logits) {
-  const id = word => vocab.findIndex(w => w[0] === word);
-  const hero = id('$H'), animal = id('$F'), stop = id('。'), comma = id('、');
-  const subject = id('は'), polite = id('まし');
-  const topics = vocab.flatMap(([word, , join], i) => cues[word] && !join ? [i] : []);
-  const titles = topics.filter(i => !/枝|葉|町|時計|音|道|光|水/.test(vocab[i][0]));
-  if (titles.length < 7 || Math.min(hero, animal, stop, comma, subject, polite) < 4) {
-    throw Error('Incomplete story vocabulary');
-  }
-  // Suppress ambiguous readings and constructions that tend to leave
-  // dangling clauses when constrained to a short page.
-  const skip = new Set(('目 顔 よう ませ いい さん こと もの どこ ところ みんな ながら ちょうど 元気 同じ ' +
-    'ころ ほう 方 あちら こちら いろいろ たくさん だけ たり まだ ある そのうち あけ 開け すっかり こんど').split(' '));
-  const allowed = vocab.flatMap(([word, kana], i) => i >= 4 && !skip.has(word)
-    && !['にち', 'じょう', 'ちゅう', 'しゅ', 'おん'].includes(kana) ? [i] : []);
-  const focusIds = [3, hero, animal, ...topics]; // <free> or a subject
-
-  function propose(book, random, first, last) {
-    const { titleId, familiar, friend, pages } = book;
-    if (last) step(2); // <finish> precedes the final sentence in training.
-    const focus = first || random() < (last ? .5 : .23) ? titleId
-      : random() < .15 ? animal : sample(logits, focusIds, random, 1.3)[0];
-    step(focus);
-    const ids = [];
-    let logp = 0;
-    for (let j = 0; j < 13; j++) {
-      if (!j) logits[comma] = logits[stop] = -Infinity;
-      if (first && j === 1) logits[subject] += 2;
-      for (const i of ids) if (!vocab[i][2] && i !== comma) logits[i] -= 5;
-      logits[comma] -= ids.includes(comma) ? 3 : 1;
-      if (j && !ids.includes(focus) && focus > 3) logits[focus] += .8;
-      for (const i of topics) if (!familiar.has(i) && i !== focus) logits[i] -= 1.5;
-      if (j > 3) logits[comma] -= 2;
-      if (!ids.includes(titleId)) logits[titleId] += .2;
-      if (j > 3) logits[polite] += 1.2;
-      logits[stop] += Math.max(0, j - 4) * .52;
-      const [t, logProbability] = first && !j ? [hero, 0] : sample(logits, allowed, random, .82);
-      logp += logProbability;
-      ids.push(t);
-      step(t);
-      if (t === stop) break;
-    }
-    if (ids.pop() !== stop || ids.length < 5) return null;
-    const tokens = ids.map(i => vocab[i]);
-    const text = tokens.map(w => w[0]).join('');
-    if ((last && !/ました$/.test(text)) || tokens[0][2] || !readable(text) || (first && !/^\$H[はが]/.test(text))) return null;
-    // Different punctuation or a different page break is still the same line.
-    const plain = text.replaceAll('、', '');
-    if (book.history.some(s => {
-      const previous = s.replaceAll('、', '');
-      return plain === previous || (plain.length >= 8 && previous.endsWith(plain.slice(-8)));
-    })) return null;
-    const chunks = paginate(tokens, friend);
-    if (chunks.some(({ line }) => line.length < 7 || line.length > 52 || pages.some(p => p.line === line))) return null;
-    return { ids, logp, text, tokens, chunks };
-  }
+function sampler(vocab, step, copies) {
+  const topics = new Set('星 花 雪 風 海 帽子 月 雨 雲 鳥 手紙 船 種 影 本 風船 時計 歌 パン 鈴'.split(' '));
+  const titles = vocab.flatMap(([word, , join], i) => topics.has(word) && !join ? [i] : []);
+  const hero = vocab.findIndex(w => w[0] === '$H');
+  const stop = vocab.findIndex(w => w[0] === '。');
+  if (titles.length !== topics.size || hero < 4 || stop < 4) throw Error('Incomplete vocabulary');
+  const allowed = vocab.flatMap(([word], i) => i >= 4 && !/怖|悪魔|戦|争|殴|殺|死|血|裸/.test(word) ? [i] : []);
+  allowed.push(2); // End of the whole narrative, distinct from a sentence stop.
 
   return function generate(random = Math.random, recent = []) {
-    state.fill(0);
-    step(1); // <start>
-    const [titleId] = sample(logits, titles.filter(i => !recent.includes(i)), random, 1.6);
-    const friend = friends[Math.floor(random() * friends.length)];
-    const familiar = new Set([titleId, hero, animal]);
-    const book = { titleId, friend, familiar, pages: [], history: [] };
-    // The penultimate sentence may cross this threshold by one page.
-    // Leave room for up to two more pages from the final sentence.
-    const target = minPages - 1 + Math.floor(random() * (maxPages - minPages - 1));
-    while (true) {
-      const first = !book.pages.length, last = book.pages.length >= target;
-      const before = state.slice(), scores = logits.slice();
-      let best;
-      // Branch from the accepted prefix. Only advance the persistent
-      // recurrent state with tokens that will actually be read.
-      const proposals = first || last ? 26 : 18;
-      for (let trial = 0; trial < 48 && (!best || trial < proposals); trial++) {
-        state.set(before);
-        logits.set(scores);
-        const candidate = propose(book, random, first, last);
-        if (!candidate) continue;
-        const score = rank(candidate, book, first, last);
-        if (!best || score > best.score) best = { ...candidate, score, state: state.slice(), logits: logits.slice() };
-      }
-      if (!best) return null;
-      for (const i of best.ids) if (topics.includes(i)) familiar.add(i);
-      book.history.push(best.text);
-      book.pages.push(...best.chunks);
-      if (last) break;
-      state.set(best.state);
-      logits.set(best.logits);
-    }
+    const [titleId] = sample(step(1, 0), titles.filter(i => !recent.includes(i)), random, 1.8);
     const [titleWord, title] = vocab[titleId];
-    if (!book.history.some(s => s.includes(titleWord))) return null;
-    return { title, titleId, friend, pages: illustrate(book.pages, titleWord, friend, random) };
+    step(titleId, 1);
+    const ids = [hero];
+    let quoted = false, surprise = 0;
+    const sentences = new Set();
+    let sentence = '';
+    for (let pos = 2; pos < context; pos++) {
+      const logits = step(ids.at(-1), pos);
+      const [token, cost] = sample(logits, allowed, random, .75);
+      // Discard a run of unlikely continuations before it derails the
+      // narrative. An isolated unusual word is fine.
+      surprise = Math.max(0, surprise + cost - .55);
+      if (surprise > 9) return null;
+      if (token === 2) {
+        if (quoted || ids.at(-1) !== stop || !ids.includes(titleId)) return null;
+        const tokens = ids.map(i => vocab[i]);
+        if (copies.has(fingerprint(tokens))) return null;
+        const friend = friends[Math.floor(random() * friends.length)];
+        const pages = paginate(tokens, friend);
+        if (!pages || new Set(pages.map(p => p.line)).size !== pages.length) return null;
+        return { title, titleId, friend, pages: illustrate(pages, titleWord, friend, random) };
+      }
+      const word = vocab[token][0];
+      if (word === '、' && !sentence) return null;
+      if (word === '「' || word === '」') {
+        if (quoted === (word === '「')) return null;
+        quoted = !quoted;
+      }
+      if (token === stop) {
+        if (sentence.length === 0 || sentences.has(sentence)) return null;
+        sentences.add(sentence);
+        sentence = '';
+      } else if (word !== '、') sentence += vocab[token][1];
+      ids.push(token);
+    }
+    return null;
   };
 }
