@@ -286,7 +286,7 @@ function fingerprint(tokens) {
   return hash >>> 0;
 }
 
-// Resolve readings that depend on the following counter or noun. Keep the
+// Resolve readings that depend on nearby words or inflections. Keep the
 // original surface forms for illustration and the model IDs for copy checks.
 function readings(tokens) {
   const pairs = { 一人: 'ひとり', 二人: 'ふたり', 一匹: 'いっぴき', 一歩: 'いっぽ',
@@ -295,14 +295,21 @@ function readings(tokens) {
   const result = [];
   for (let i = 0; i < tokens.length; i++) {
     const [word, kana, join] = tokens[i];
-    const pair = word + tokens[i + 1]?.[0];
+    const next = tokens[i + 1];
+    const pair = word + next?.[0];
     const weather = word === '降り' && tokens.slice(Math.max(0, i - 3), i)
       .some(([noun]) => noun === '雨' || noun === '雪');
     if (pairs[pair]) {
       result.push([pair, pairs[pair], false]);
       i++;
     } else {
-      result.push([word, weather ? 'ふり' : single[word] || kana, join || result.at(-1)?.[0] === 'お']);
+      // 叩きたい takes a verb stem. 潜り distinguishes diving into
+      // something (海に) from passing through it (門を).
+      const reading = weather ? 'ふり'
+        : word === '叩き' && /^(?:たい|まし|ます|ながら|始め)$/.test(next?.[0]) ? 'たたき'
+        : word === '潜り' && /^[にへ]$/.test(tokens[i - 1]?.[0]) ? 'もぐり'
+        : single[word] || kana;
+      result.push([word, reading, join || result.at(-1)?.[0] === 'お']);
     }
   }
   return result;
@@ -310,6 +317,9 @@ function readings(tokens) {
 
 const asks = /^(?:聞き|聞い|聞く|尋ね|尋ねる|たずね)$/;
 const answers = /^(?:答え|答える|こたえ|返し)$/;
+const says = /^(?:言い|言っ|言う|叫び|叫ん)$/;
+const characters = new Set(('$F 友達 友だち ともだち 親友 仲間 お母さん お父さん おばあさん おじいさん ' +
+  '子 男の子 女の子 妖精 精霊 魔女 魔法使い ロボット 動物 生き物 鳥 小鳥 魚 犬 猫 うさぎ 虫 蝶 蝶々 カメ カエル').split(' '));
 
 // A complete tag can introduce the quote (魚は答えました。「…」).
 // Otherwise the speaker alone may precede it (魚は「…」と答えた).
@@ -321,7 +331,7 @@ function beforeQuote(words, end, lastTag) {
     if (words[end - 1] === 'まし' || words[end - 1] === 'ます') end--;
     verb = words[--end];
     // Don't reuse the preceding quote's trailing tag for this turn.
-    if (end === lastTag || !(asks.test(verb) || answers.test(verb))) return {};
+    if (end === lastTag || !(asks.test(verb) || answers.test(verb) || says.test(verb))) return {};
   }
   if (words[end - 1] === '、') end--;
   return /^[はがも]$/.test(words[end - 1]) ? { speaker: words[end - 2], verb } : {};
@@ -331,6 +341,7 @@ function beforeQuote(words, end, lastTag) {
 // separate from narration: a character's wish isn't an accomplished action.
 export function hasNarrativeConflict(words) {
   const started = new Set(), made = new Set();
+  let hasPartner = false;
   let quote, asker, lastTag, subject, previousSubject;
   for (let i = 0; i < words.length; i++) {
     const word = words[i], next = words[i + 1];
@@ -359,9 +370,19 @@ export function hasNarrativeConflict(words) {
         lastTag = j;
       }
       if (speaker && speaker === asker && answers.test(verb)) return true;
+      // Even a tree or a disembodied voice can be the other speaker.
+      if (speaker ? speaker !== '$H' : answers.test(verb)) hasPartner = true;
       asker = asks.test(verb) ? speaker : undefined;
     }
     if (quote) continue;
+
+    // Check the cast at the first joint action. A wish in quotes or a
+    // character introduced later cannot account for 二人 in narration.
+    const pair = word === 'ふたり' || word === '二人' || (word === '人' && words[i - 1] === '二');
+    if (!hasPartner && pair && /^[はがもで]$/.test(next)) return true;
+    // The model splits 宇宙人 as well as the counters 一人 and 二人.
+    if (characters.has(word) || (word === '人' && !/^[一二]$/.test(words[i - 1]))
+        || /^出会[っいう]$/.test(word)) hasPartner = true;
 
     if (word === '。') {
       previousSubject = subject;

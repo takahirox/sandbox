@@ -47,6 +47,41 @@ test('calling to someone nearby needs a second participant', () => {
   assert.ok(!conflict('$H は 走っ た 。 $F は 近く に いる $H に 声 を かけ た 。'));
 });
 
+test('a narrated pair needs a second participant before the joint action', () => {
+  const invitation = '$H は 言い まし た 。 「 大丈夫 、 一緒 に 歌お う ！ 」 ';
+  const pair = '二 人 は 楽しく 歌い まし た 。';
+  assert.ok(conflict('$H は 歌 が 大好き でし た 。 ' + invitation + pair));
+  assert.ok(conflict(invitation + 'ふたり で 歌っ た 。 $F が 来 た 。'));
+  assert.ok(conflict('$H は 一 人 で 「 友達 が ほしい 」 と 言っ た 。 ' + pair));
+  assert.ok(!conflict('$H は 「 二 人 で 歌い たい 」 と 思っ た 。'));
+  for (const intro of [
+    '$H は $F と 出かけ た 。 ',
+    '$H は 小鳥 を 見つけ た 。 ',
+    'お母さん が 来 た 。 ',
+    '宇宙 人 が 現れ まし た 。 ',
+    'その 声 は 「 私 も 叩き たい 」 と 言い まし た 。 ',
+    '「 こんにちは 」 と 木 が 言っ た 。 ',
+    '星 が 言い まし た 。 「 こんにちは 」 ',
+  ]) assert.ok(!conflict(intro + invitation + pair), intro);
+  assert.ok(!conflict(invitation + '「 うん ！ 」 と 答え まし た 。 ' + pair));
+});
+
+test('the unintroduced second singer is rejected before early acceptance', async () => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  const recent = [233, 214, 391, 179, 279, 223];
+  const random = stream(8712);
+  assert.ok(model.generate(random, recent));
+  assert.equal(model.generate(random, recent), null);
+});
+
+test('the rendered pages read the drum and diving verbs in context', async () => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  const text = book => book.pages.map(p => p.line).join('').replace(/[　…]/gu, '');
+  assert.match(text(model.generate(stream(8701))), /わたしもたたきたい/);
+  const dive = generateBook(model, [314, 185, 187, 447, 1819], stream(8706));
+  assert.match(text(dive), /うみにもぐりました/);
+});
+
 test('the two independent draws with duplicate child roles never reach ranking', async () => {
   const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
   for (const [seed, attempt] of [[18, 2], [50, 4]]) {
