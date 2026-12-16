@@ -20,10 +20,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Picture-book model notice (story-v4.bin)
+Picture-book model notice (story-v5.bin)
 The MIT grant covers the project's original code, artwork, Japanese
-realization vocabulary and model contributions. It does not license any
-third-party works or catalog records. Event statistics were learned from
+vocabulary selection and model contributions. It does not license any
+third-party works or catalog records. The GRU was trained on prose from
 Japanese public-domain editions in Aozora Bunko. No original books or
 catalog records are distributed in the application.
 https://www.aozora.gr.jp/guide/kijyunn.html

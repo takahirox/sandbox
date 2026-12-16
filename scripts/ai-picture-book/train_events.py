@@ -1,4 +1,4 @@
-"""Fit a variable-order story model to intact Japanese works, one sequence each."""
+"""Historical v4. Fit a variable-order story model to intact Japanese works, one sequence each."""
 import json
 import math
 import re

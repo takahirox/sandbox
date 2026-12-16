@@ -1,7 +1,10 @@
-# Japanese picture books from story events
+# Historical v4 Japanese picture books from story events
+
+[V5](picture-book-v5.md) supersedes this model. Use [revision d33e913](https://github.com/takahirox/sandbox/tree/d33e913677a4f1dc0cacfc0429684836eaec2ad1)
+for the v4 code, weights and reproduction steps.
 
 For [#88](https://github.com/takahirox/sandbox/issues/88), the [reader](ai-picture-book.md)
-now ships a **102,767-byte** statistical model. On the same 64 seeds as
+shipped a **102,767-byte** statistical model. On the same 64 seeds as
 [v3](picture-book-long.md), 64 books finished on the first try. None repeated a
 full training work. Of 2,016 pairs of generated books, none shared even half
 of the shorter book's distinct normalized 12-character passages. V3 had 76

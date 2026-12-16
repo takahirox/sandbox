@@ -1,7 +1,7 @@
 """Fast, offline regression checks. Full source verification runs at training time."""
 import io
-import itertools
 import json
+import struct
 from pathlib import Path
 import sys
 import unittest
@@ -11,7 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts/ai-picture-book'))
 from audit import annotations, edits, middle
 from corpus import body, check, edition, key, manifest, split
-from train_events import fit, lexicon, tokenize
+from train_events import fit, tokenize
+from train_prose import encode
 sys.path.pop(0)
 
 
@@ -66,27 +67,30 @@ class StoryCorpus(unittest.TestCase):
         with self.assertRaises(ValueError):
             edition([['著者'], ['翻訳者']])
 
-    def test_work_boundaries_and_export(self):
+    def test_historical_events_respect_work_boundaries(self):
         counts = fit([tokenize('木から鳥が飛ぶ。'), tokenize('星と月。')], [])
         self.assertNotIn('星', counts.get('鳥', {}))
         self.assertEqual(counts['木']['鳥'], 1)
+
+    def test_neural_targets_include_the_prose_between_nouns(self):
+        bird = ('鳥', 'とり', False)
+        stop = ('。', '。', True)
+        lines = [[bird, ('が', 'が', True), (verb, kana, False), ('た', 'た', True), stop]
+                 for verb, kana in [('来', 'き'), ('鳴い', 'ない')]]
+        vocab, rows = encode([[line] for line in lines], minimum=1)
+        for row, line in zip(rows, lines):
+            self.assertEqual([vocab[i] for i in row], ['<start>', '<finish>', bird, *line])
+
+    def test_neural_export(self):
         rows = manifest()
-        raw = (ROOT/'projects/ai-picture-book/story-v4.bin').read_bytes()
-        self.assertEqual(raw[:4], b'PB04')
-        data = json.loads(raw[4:])
-        self.assertEqual(set(data), {'counts', 'goals', 'edges'})
-        train = {r['id'] for r in rows if r['split'] == 'train'}
-        self.assertEqual(sum(data['counts']['start'].values()), len(train))
-        self.assertEqual(sum(data['counts']['end'].values()), len(train))
-        self.assertEqual(lexicon(data['counts'], train), (data['goals'], data['edges']))
-        for _, _, _, *versions in data['edges']:
-            for page in itertools.chain.from_iterable(versions):
-                if 'とけいだい' in page:
-                    self.assertTrue(page.startswith('clock:'), page)
-        with self.assertRaises(ValueError):
-            lexicon(data['counts'], set())
-        with self.assertRaises(ValueError):
-            lexicon({}, train)
+        raw = (ROOT/'projects/ai-picture-book/story-v5.bin').read_bytes()
+        magic, length, width, hidden = struct.unpack_from('<4sIHH', raw)
+        self.assertEqual((magic, width, hidden), (b'QGR1', 128, 256))
+        vocab = json.loads(raw[12:12+length])
+        self.assertEqual(vocab[:4], ['<unk>', '<start>', '<finish>', '<free>'])
+        allowed = set((ROOT/'scripts/ai-picture-book/reading-vocabulary.txt').read_text().split())
+        words = {word for word, kana, join in vocab[4:]}
+        self.assertTrue({'$H', '$F', 'は', '。', '見', 'た'} <= words <= allowed)
         self.assertNotIn(b'https://', raw)
         self.assertTrue(all(r['author'].encode() not in raw for r in rows))
         self.assertFalse((ROOT/'projects/ai-picture-book/works.jsonl').exists())
