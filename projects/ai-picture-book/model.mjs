@@ -432,6 +432,54 @@ export function hasNarrativeConflict(words) {
   return false;
 }
 
+// Short clauses can describe the same event with different endings. Keep
+// this a ranking signal: repeated actions can be deliberate in a read-aloud.
+export function hasRepeatedAction(words) {
+  const recent = new Map();
+  let quoted = false, position = 0, subject, purpose;
+  for (let i = 0; i + 2 < words.length; i++) {
+    const word = words[i];
+    if (word === '「') quoted = true;
+    if (word === '」') quoted = false;
+    if (quoted) continue;
+    position++; // Keep nearby actions in range across a line of dialogue.
+    if (word === '。' || word === '」') subject = purpose = undefined;
+    if (/^(?:翌日|再び|また|もう一度|何度も|新しい|別|落とし|戻っ|戻り|現れ)$/.test(word)) recent.clear();
+
+    // A second description of carrying something home can omit the object.
+    if (/^(?:持っ|持ち帰[りっ])$/.test(word)) {
+      const clause = words.slice(i, i + 12).join('');
+      if (/^(?:持って帰|持ち帰)(?:り、|って、?)(?:(?:家|うち)[へに])?(?:持って帰|持ち帰)/.test(clause)) return true;
+    }
+
+    const noun = words[i - 1];
+    const object = word === 'を';
+    let start = i + 1;
+    if (!object) {
+      if (!/^[はがも]$/.test(word)) continue;
+      subject = noun;
+      if (/^[にへ]$/.test(words[start + 1])) start += 2; // 静かに消えた, 空へ飛んだ
+      // Restrict subject matches to changes of state or position. Repeated
+      // speech tags, reactions and names are common even in good stories.
+      if (!/^(?:消え|近づ[いき]|離れ|飛[びん]|飛び立[ちっ]|止ま[りっ])$/.test(words[start])) continue;
+    }
+    const verb = words[start], ending = words[start + 1];
+    const stem = /^(?:拾[いっ]|近づ[いき]|飛[びん]|飛び立[ちっ]|止ま[りっ])$/.test(verb) ? verb.slice(0, -1) : verb;
+    // Flying to two different places can represent progress.
+    const destination = start > i + 1 && stem !== '消え' ? words[i + 1] : '';
+    const key = noun + (object ? 'を' : 'が') + destination + stem;
+    if (ending === 'ため') purpose = key;
+    if (ending === 'こと' && words[start + 2] === 'に' && key === purpose) return true;
+    // Count narrated actions, excluding wishes, plans and negative forms.
+    if (!/^(?:まし|た|て|で|だ|ながら|、)$/.test(ending)) continue;
+    const previous = recent.get(key);
+    if (previous && position - previous.position <= 24
+        && (!subject || !previous.subject || previous.subject === subject)) return true;
+    recent.set(key, { position, subject });
+  }
+  return false;
+}
+
 function sampler(vocab, step, copies) {
   const topics = new Set(('星 花 雪 風 海 帽子 月 雨 雲 鳥 手紙 船 種 影 本 風船 時計 歌 パン 鈴 ' +
     '木 森 空 魚 光 山 川 雪だるま 太陽 波 貝 小鳥 虹 池 鏡 りんご 電車 太鼓').split(' '));
@@ -458,7 +506,8 @@ function sampler(vocab, step, copies) {
     const callback = opening.some(id => details.includes(id) && ending.includes(id));
     const cast = role === companion ? ids.slice(0, Math.ceil(ids.length * .65)).includes(companion)
       : !ids.includes(companion);
-    const repeated = /(.{9,}).+\1|([^。、「」]{3,})[^。、「」]{0,4}、\2/u.test(surface);
+    const repeated = /(.{9,}).+\1|([^。、「」]{3,})[^。、「」]{0,4}、\2/u.test(surface)
+      || hasRepeatedAction(words);
     const summary = /楽しい(?:時間|思い出|冒険|日々)|心に残|胸に刻|楽しく過ご/.test(surface);
     // A mention in passing or a contrast word alone says little about
     // continuity. Prefer a sustained topic and fluent, economical prose.
