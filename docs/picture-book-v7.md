@@ -138,11 +138,34 @@ eight attempts instead of five helped when the early draws were weak.
 The first proposal reaching 2.6 wins. Otherwise the decoder keeps the
 best surviving proposal. None of these checks add or rewrite text.
 
+### Following a plan through to the ending
+
+The next review found that fluent prose could still win immediately
+even when the child taught a secret back to the characters who knew it.
+I reduced the combined weight of a returning detail and title from
+0.90 to 0.80. The decoder now looks for a narrated result after a
+request, intention or problem. A search followed by finding the object
+earns 0.65 points. A second wish or a claim in dialogue cannot supply
+the result. A recognized goal still open at the end costs 0.90 points
+instead. A likely reversal costs two points, even if another goal was
+met. A final decision can also incur the existing late-turn penalty.
+
+These checks use short Japanese word patterns. They track some explicit
+speakers, objects, destinations and changes of state. Closing a letter
+allows opening it again. Moving water leaves the location of a fish
+unchanged. An implied subject, a new partner or a result expressed in
+different words can fool these checks in either direction. The new
+inflection and duplicate-child checks discard proposals outright.
+
 The weights and 15-second deadline for generating the whole book are
 unchanged. The worker receives recent title IDs and no name or portrait.
 The main thread handles name substitution, drawing, speech and storage.
 
-## What changed in the books
+## What changed in the books before the action-order revision
+
+The 30 sample pairs, 64-draw reuse measurements and timings below
+describe the previous decoder at `099c455`. The latest selection checks
+are [reported separately](#action-order-review).
 
 The decoder rejects the six earlier proposals with role, action-order
 and grammar errors before ranking. Four more proposals with short
@@ -304,6 +327,61 @@ were 219–231 ms of inference. The revised shell story has an audible
 plea and a clear response, but the reward grants a wish the child never
 made. The drawing vocabulary can miss a new detail.
 
+## Action-order review
+
+The [tests](../tests/ai-picture-book.test.mjs) replay the original
+title histories. This matters because a different title changes later
+draws. The first proposal for 3085 fails on 青くていて. The fish returned
+twice (3086), reversed knowledge exchange (3089), opening after reading
+(3092), warning after melting (9406) and contradictory destination
+(2602) all lose both early acceptance and the final comparison.
+
+In the rolling 3081–3092 session, the light leads the child to the
+snow country they wanted to visit in 3086. In 3089 an insect looking
+for a friend gets an invitation to play hide-and-seek. The earlier
+question about fish goes unanswered. In 3092 the child seems to hear
+their own words about reflected sunlight. I also used trial sessions
+6231–6242, 7141–7152, 8321–8332 and 4171–4182 while refining the
+checks. They exposed both missed resolutions (water reviving a flower)
+and false starts (deciding to make an already finished hat).
+
+I then read every complete book in a separate session, 5631–5642, with
+the same rolling history policy for v6, the previous v7 and this revision.
+All three produced 12 books. The new ranker used 66 proposals for 11
+different titles, up from 36 for 10 titles in the previous v7. V6 used
+12 for nine titles. The extra attempts are a real cost.
+
+* The previous 5632 put the child outdoors and then said they could
+  not go out. The new hat search reaches a recovery, though the dog
+  and rabbit roles are confusing. The snowman in 5633 rewards persistence.
+  In 5637 sharing bread replaces an encounter where an alien took a
+  flower away before the child showed it to the alien.
+* The tradeoff is clearest in 5638. The previous wish for friends
+  came true. Now a broken clock disappears without bringing the child
+  home. In 5639 the mountain climb starts twice, and 5640 has a bird
+  befriending itself. V6's 5640 reveals what a downward-facing flower
+  is watching by having the child lie down beside it. That concrete
+  discovery still makes a better read-aloud.
+
+<details>
+
+<summary>Two complete books from this session, with page turns marked by /</summary>
+
+**5633 · そらと ゆきだるま**
+
+そらは　そとに　でました。 / ゆきが　たくさん　ふっていて… / そらは　ゆきだるまを… / つくりたく　なりました。 / でも、　ゆきが　かたくて… / むずかしかったです。 / そらは　いっしょうけんめいに… / ゆきを　あつめました。 / なんども　しっぱい　しましたが… / あきらめませんでした。 / さいごに、　おおきな… / ゆきだるまが　できました。 / 「やった！」と… / そらは　おおよろこび。 / ゆきだるまは　えがおを… / みせてくれました。
+
+**5638 · そらと とけい**
+
+そらが　ふるい　とけいを　みつけました。 / その　とけいは　ふしぎな… / おとを　ならしました。 / 「なにだろう？」 / そらは　おもいました。 / とけいを　まわすと… / そらは　むかしの　まちに　とびました。 / そこには、　みなが　わらっていました。 / そらは　たのしく　あそび… / ともだちを　つくりました。 / しかし、　かえる　じかんが　ちかづくと… / とけいが　こわれてしまいました。 / 「また　あおう！」と… / そらは　いいました。 / とけいは　「また　きてね」と… / いい、　きえました。
+
+</details>
+
+I would keep the narrower gains in action order. These checks cannot
+reliably resolve pronouns, infer missing events or make the model
+explain an ending. This comparison gives me no basis to claim that
+v7 has caught up with v6 on causal writing.
+
 ## Reproduction
 
 Run on Apple silicon from the repository root with Python 3.13 and the
@@ -332,16 +410,28 @@ node "$p/compare.mjs" --session "$cache/old" .
 node "$p/compare.mjs" --session=1501-1510 "$cache/old" .
 node "$p/compare.mjs" --session=2601-2606 "$cache/old" .
 node "$p/compare.mjs" --session=9411-9418 .
+mkdir -p "$cache/previous"
+git archive 099c455 projects/ai-picture-book | tar -x -C "$cache/previous"
+node "$p/compare.mjs" --session=3081-3092 "$cache/previous" .
+node "$p/compare.mjs" --session=5631-5642 "$cache/old" "$cache/previous" .
 python3 -m unittest discover -s tests -v
 node --test tests/ai-picture-book.test.mjs
 python3 scripts/build_site.py
-node "$p/evaluate.mjs" _site --samples
+node "$p/evaluate.mjs" _site
 ```
 
 ## Pre-merge checks
 
-All 23 Python tests and 44 picture-book Node tests passed, including
-the browser checks for local-only requests, cancellation, corrupt weights,
+With the action-order revision, all 23 Python and 48 picture-book Node
+tests passed. The site build preserved the model digest and the decoder
+matched the source file. Chromium 153.0.8010.12 generated and saved four
+16-page books on the build with seeds 1–4 in sequence. The books used
+8, 8, 1 and 8 attempts. Inference took 3338, 3463, 451 and 3368 ms,
+respectively.
+
+Before the action-order revision all 23 Python tests and 44 picture-book
+Node tests passed, including the browser checks for local-only requests,
+cancellation, corrupt weights,
 storage, narration, layout and legacy saved books. The full site build
 succeeded. The built asset matched the source digest. The separate
 three-book smoke test above used the built site. Fresh Chromium sessions
