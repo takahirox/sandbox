@@ -105,7 +105,7 @@ The first v7 decoder always requested a companion, even though only
 3,036 of the 10,826 adaptation stories have that marker. The revised
 decoder samples the model's cast prediction along with the two nouns.
 This lets the child meet someone in the story without having to introduce
-an extra animal. Eight of the 64 independent draws use the companion
+an extra animal. Seven of the 64 independent draws use the companion
 marker. The illustrations can still include an animal when the prose
 doesn't mention one.
 
@@ -124,8 +124,15 @@ the same noun.
 
 The score gives more weight to fluent continuations and a sustained
 topic. It discounts repeated clauses, a companion arriving twice,
-fragmented kana and turns introduced right at the end. I dropped the
-bonus for words like しかし, which could reward a disconnected turn.
+fragmented kana and turns introduced right at the end. The 1.2-point
+repetition penalty also covers nearby actions with the same object
+or selected changes of state with the same subject. It looks back
+24 narration tokens, skips dialogue and allows explicit restarts.
+It also catches a decision that restates its own purpose and adjacent
+forms of 持って帰る and 持ち帰る. A deliberate refrain can still lose
+points, and a paraphrase or an omitted subject can hide a repeat.
+I dropped the bonus for words like しかし, which could reward a
+disconnected turn.
 Lowering prose temperature alone still produced contradictions. Allowing
 eight attempts instead of five helped when the early draws were weak.
 The first proposal reaching 2.6 wins. Otherwise the decoder keeps the
@@ -137,10 +144,12 @@ The main thread handles name substitution, drawing, speech and storage.
 
 ## What changed in the books
 
-**The revised decoder rejects all six reported proposals. V6 still
-has the stronger individual reveals and more dependable cause and
-effect.** I prefer v7 for the range of stories across many readings,
-with an adult preview. I would not claim it has surpassed v6 in overall
+The decoder rejects the six earlier proposals with role, action-order
+and grammar errors before ranking. Four more proposals with short
+action loops now lose on score. **V6 still has the stronger individual
+reveals and more dependable cause and effect.** I prefer v7 for the
+range of stories across many readings, with an adult preview.
+I would not claim it has surpassed v6 in overall
 Japanese prose. Its best conversations lead to an action the child can
 understand. Its weakest still join fluent sentences with very little
 connection between them.
@@ -164,8 +173,7 @@ the artwork.
   already contain the visitor from the waves and the trip to a festival
   in an old town, respectively. The shift from collecting shells to
   sharing the sound of the waves in 3 is a small variation.
-* **Role collisions.** Only seeds 18 and 50 changed in the 64 independent
-  draws. In the second proposal for 18 the child asked “Who are you?”
+* **Role collisions.** In the second proposal for 18 the child asked “Who are you?”
   and answered their own question. In the fourth for 50 the child called
   out to another child with the same name. Both now fail before ranking.
   In 18 a snow spirit
@@ -174,6 +182,19 @@ the artwork.
   talking tree are distinct, but a plan to retrieve a hat turns into
   making one with a stick. V6's shifting cloud shapes and the shell left
   by a visiting wave give both stories clearer payoffs.
+* **Short repeats.** The new penalty changed four of the 64 independent
+  draws (8, 10, 30 and 32). I also replayed 9411–9418 as a separate
+  session. The proposals with a repeated shell pickup and trip home
+  (8), repeated bathing in sunlight (10), a circular decision to protect
+  the forest (32) and three disappearances of one shadow (9412) all
+  scored below 2.6. In 9412 the eighth proposal lost to an earlier
+  one about a wave sweeping away shells. Seed 8 now follows a wish
+  for everyone's happiness with the child sharing a flower. Seed 10's
+  talking tree never answers the question about the summit. In 32 the
+  balloon returns, but the child's protest is hard to understand.
+  In 30 the child twice listened to the same story. The new ending
+  pits the child against a helpful shadow
+  without explaining why. Removing a loop doesn't ensure a better plot.
 * **9401–9406.** The invented ひこうかない from the first v7 run
   is gone. In 9405 a lonely butterfly gets a direct, kind answer,
   「わたしが ともだちに なろう！」. In 9406 the snowman is built
@@ -219,18 +240,18 @@ SequenceMatcher statistic. I recomputed both sets.
 | --- | ---: | ---: |
 | Books completed | 64 | 64 |
 | Different title nouns | 19 | 26 |
-| First proposal accepted immediately | 52 | 18 |
-| Median nearest teacher similarity | 86.5% | 51.2% |
+| First proposal accepted immediately | 52 | 16 |
+| Median nearest teacher similarity | 86.5% | 51.9% |
 | Maximum nearest teacher similarity | 99.1% | 64.5% |
 | Books reaching 80% similarity to a teacher | 44 | 0 |
-| Median similarity to nearest other draw | 74.9% | 44.8% |
-| Maximum similarity to another draw | 97.2% | 52.7% |
+| Median similarity to nearest other draw | 74.9% | 45.4% |
+| Maximum similarity to another draw | 97.2% | 57.5% |
 
 The reference sets are v6's 80 dedicated examples and v7's entire
 68,137 plus 10,826 shortened training versions. No exact matches were
 found. All 64 v7 action lists differed from each other and from the
 training lists. **18 of 64** shared the three-action signature with
-training. Only one predicted topic and detail pair was absent from
+training. Three predicted topic and detail pairs were absent from
 both training stages. The first v7 decoder had 27 titles and a median
 nearest training similarity of 50.5%. The revised ranking retains much
 of that variety, with little movement in these measures. The paired
@@ -271,14 +292,14 @@ network load or slower CPU could exceed the 15-second deadline.
 
 | Complete book | Pages | Proposals | Load and initialize | Inference | Click to paint |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [そらと ほし](picture-book-v7-1.jpg) | 16 | 5 | 29.1 | 2182.4 | 2583.3 |
-| [そらと かい](picture-book-v7-2.jpg) | 16 | 1 | 28.4 | 439.3 | 783.0 |
-| [そらと なみ](picture-book-v7-3.jpg) | 16 | 1 | 28.6 | 449.9 | 799.8 |
+| [そらと ほし](picture-book-v7-1.jpg) | 16 | 5 | 35.3 | 2312.9 | 2716.6 |
+| [そらと かい](picture-book-v7-2.jpg) | 16 | 1 | 31.6 | 461.4 | 816.6 |
+| [そらと なみ](picture-book-v7-3.jpg) | 16 | 1 | 30.7 | 460.1 | 799.7 |
 
-Across the 64 independent draws the decoder used 218 attempts, with
-nine books using all eight. I also ran seed 2 alone in a fresh Chromium
-session to exercise all eight attempts. That 16-page book took 3471.3 ms
-for inference and 3867.4 ms from click to paint. V6's local measurements
+Across the 64 independent draws the decoder used 233 attempts, with
+ten books using all eight. I also ran seed 2 alone in a fresh Chromium
+session to exercise all eight attempts. That 16-page book took 3527 ms
+for inference and 3931 ms from click to paint. V6's local measurements
 were 219–231 ms of inference. The revised shell story has an audible
 plea and a clear response, but the reward grants a wish the child never
 made. The drawing vocabulary can miss a new detail.
@@ -310,6 +331,7 @@ node "$p/compare.mjs" --json > "$cache/v7.jsonl"
 node "$p/compare.mjs" --session "$cache/old" .
 node "$p/compare.mjs" --session=1501-1510 "$cache/old" .
 node "$p/compare.mjs" --session=2601-2606 "$cache/old" .
+node "$p/compare.mjs" --session=9411-9418 .
 python3 -m unittest discover -s tests -v
 node --test tests/ai-picture-book.test.mjs
 python3 scripts/build_site.py
@@ -318,13 +340,15 @@ node "$p/evaluate.mjs" _site --samples
 
 ## Pre-merge checks
 
-All 23 Python tests and 38 picture-book Node tests passed, including
+All 23 Python tests and 44 picture-book Node tests passed, including
 the browser checks for local-only requests, cancellation, corrupt weights,
 storage, narration, layout and legacy saved books. The full site build
 succeeded. The built asset matched the source digest. The separate
-three-book smoke test above used the built site. In fresh Chromium
-sessions on the rebuilt site, all 16 pages of seed 18 and all 18 pages
-of seed 50 matched the independent draws after substituting そら.
+three-book smoke test above used the built site. Fresh Chromium sessions
+on the rebuilt site reproduced every page of independent seeds 2, 8,
+10, 18, 30, 32 and 50 after substituting そら. I checked all 30 pairs
+in the sample document against the replay, including もぐりました for
+the dive in 9402.
 
 ## After merge
 

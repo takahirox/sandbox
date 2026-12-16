@@ -4,7 +4,7 @@ import { after, before, test } from 'node:test';
 import { chromium } from '../workers/persistent-counter/node_modules/playwright/index.mjs';
 import { previewServer } from '../scripts/capture_screenshots.mjs';
 import { prepare, portraitFile, stream } from '../scripts/ai-picture-book/sample.mjs';
-import { effects, generateBook, hasNarrativeConflict, loadModel, modelByteLimit, modelURL, places, props } from '../projects/ai-picture-book/model.mjs';
+import { effects, generateBook, hasNarrativeConflict, hasRepeatedAction, loadModel, modelByteLimit, modelURL, places, props } from '../projects/ai-picture-book/model.mjs';
 
 // Spaces mark model word boundaries, including particles and auxiliaries.
 const conflict = text => hasNarrativeConflict(text.split(' '));
@@ -101,6 +101,56 @@ test('an achievement may follow a plan or failed attempt, but cannot restart wit
   assert.ok(!conflict(built + '船 が 完成 し まし た 。'));
   assert.ok(!conflict(built + '溶け て しまっ た 。 翌日 、 ' + completed));
   assert.ok(!conflict('「 雪だるま を 作っ た 。 」 と 言っ た 。 ' + completed));
+});
+
+test('ranking recognizes short repeated actions and circular decisions across clauses', () => {
+  for (const text of [
+    '貝殻 を 拾い上げ まし た 。 そこ に は 貝殻 が あり まし た 。 その 貝殻 を 拾い上げ 、',
+    'それ を 持っ て 帰り 、 家 に 持ち帰り まし た 。',
+    '太陽 の 光 を 浴び て 輝い て い た 。 光 を 浴び ながら 考え た 。',
+    '森 を 守る ため に 、 勇気 を 出し て 森 を 守る こと に し た 。',
+    '影 は 静か に 消え て いっ た 。 影 が 消え た が 、',
+    '石 を 拾っ た 。 石 を 拾い まし た 。',
+    '風船 が 空 に 飛ん で いく の を 見 た 。 風船 は 空 に 飛び まし た 。',
+    '話 を 聞い て 考え まし た 。 「 私 も 、 影 に 会い たい ！ 」 と 。 $H は 、 おばあさん の 話 を 聞い て 、',
+  ]) assert.ok(hasRepeatedAction(text.split(' ')), text);
+});
+
+test('ranking allows quoted echoes, changes of actor or object, plans and restarts', () => {
+  for (const text of [
+    '「 光 を 浴び た ！ 」 と 言っ た 。 光 を 浴び ながら 笑っ た 。',
+    '$H は 光 を 浴び た 。 $F は 光 を 浴び た 。',
+    '小鳥 が 森 へ 飛ん だ 。 小鳥 は 山 へ 飛ん だ 。',
+    '貝殻 を 拾い上げ 、 石 を 拾い上げ た 。',
+    '森 を 守る ため に 、 木 を 植える こと に し た 。',
+    '石 を 拾う こと に し た 。 石 を 拾っ た 。',
+    '石 を 拾い たかっ た 。 石 を 拾い まし た 。',
+    '影 が 消え た 。 影 が 現れ 、 また 影 が 消え た 。',
+    '貝殻 を 拾い上げ た 。 落とし て 、 貝殻 を 拾い上げ た 。',
+    '「 うん 」 と $H が 言っ た 。 「 うん 」 と $H が 言っ た 。',
+  ]) assert.ok(!hasRepeatedAction(text.split(' ')), text);
+});
+
+test('short action loops lose early acceptance and the final comparison on the shipped model', async () => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  // Preserve the title history from 9411 even if that earlier draw changes.
+  for (const [seed, recent, attempt, pattern] of [
+    [8, [], 3, /貝殻を拾い上げ.*貝殻を拾い上げ/],
+    [10, [], 4, /光を浴び.*光を浴び/],
+    [32, [], 1, /森を守るために.*森を守ることに/],
+    [9412, [331], 8, /影は消えたが.*影は消え/],
+  ]) {
+    const proposals = [];
+    const winner = generateBook({ generate(...args) {
+      const book = model.generate(...args);
+      proposals.push(book);
+      return book;
+    } }, recent, stream(seed));
+    const original = proposals[attempt - 1];
+    assert.match(original.surface, pattern);
+    assert.ok(original.score < 2.6, `seed ${seed}`);
+    assert.doesNotMatch(winner.surface, pattern);
+  }
 });
 
 test('inflection checks distinguish a malformed past from a wish or a different verb', () => {
