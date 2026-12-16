@@ -384,9 +384,10 @@ export function paint(canvas, scene, character, page = 0) {
       oval(x, 408, 85, 54, '#379fca');
     }
   }
-  if (effect === 'town') {
+  // Houses are part of the town background. Only explicit clock events get a tower.
+  if (effect === 'clock') {
     at(481, 171, .85, 0, () => {
-      path('M-47 278 V0 H47 V278Z', '#fa9963');
+      path('M-47 278 V0 H47 V278Z', '#329cab');
       path('M-66 0 L0 -98 L66 0Z', navy);
       oval(0, 59, 37, 37, cream);
       path('M0 31 V59 L22 65', ink, 6);
@@ -656,7 +657,14 @@ export function paint(canvas, scene, character, page = 0) {
   const headX = heroX + 265 * scale * Math.sin(angle);
   const headY = feet - 265 * scale * Math.cos(angle);
   const clear = (x, y, radius) => Math.hypot(x - headX, y - headY) > 91 * scale + radius;
-  if (effect === 'item') {
+  if (snow && prop === 'はな') {
+    // The children lay the petals out on the snow.
+    for (let i = 0; i < 9; i++) {
+      const x = 296 + 46 * i, y = 666 - 22 * Math.sin(i * .8);
+      oval(x, y + 5, 24, 12, '#e0d9de');
+      oval(x, y, 23, 12, ['#fa7393', gold, '#ab80ce'][i % 3], Math.cos(i) * .55);
+    }
+  } else if (effect === 'item') {
     const y = pose === 'give' ? 450 : airborne ? 355 : 261;
     item(480, clear(480, y, 80) ? y : 450, 1.24);
   }

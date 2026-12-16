@@ -63,6 +63,53 @@ test('all v4 goals can finish and repeated goals have distinct event paths', asy
   assert.ok(retries < 10);
 });
 
+test('the village can tell time without a clock, even on a route that used to chime', async () => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  for (const seed of [10, 58, 367, 381]) {
+    const { title, pages } = generateBook(model, [], stream(seed));
+    assert.equal(title, 'とけいのないむら');
+    assert.ok(pages.every(p => p.effect !== 'clock' && p.effect !== 'town' && p.place !== 'えき'));
+    assert.ok(pages.slice(1).every(p => !/とけい|どけい|いちじを/.test(p.line)));
+    assert.equal(pages.at(-2).effect, 'shadow');
+    assert.ok(pages.slice(-2).every(p => p.place === 'まち' && !p.night && !p.raining));
+  }
+  const tower = generateBook(model, [], stream(36));
+  assert.equal(tower.title, 'あおいとけいだい');
+  assert.equal(tower.pages[0].effect, 'clock');
+  assert.ok(tower.pages.slice(-2).every(p => p.night && !p.raining));
+});
+
+test('resolution requirements override the previous motif and weather on both pages', async () => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  for (const [seed, title, place, night, rain] of [
+    [214, 'ゆきのくにのいろ', 'ゆきやま', false, false],
+    [17, 'あひるのとけい', 'おか', false, false],
+    [13, 'よるにもさくはな', 'はなばたけ', true, false],
+    [11, 'かえるのおむかえ', 'おか', false, true],
+  ]) {
+    const book = generateBook(model, [], stream(seed));
+    assert.equal(book.title, title);
+    if (seed === 214) {
+      assert.equal(book.pages.at(-3).raining, true);
+      assert.ok(book.pages.slice(-2).every(p => p.prop === 'はな'));
+    }
+    for (const page of book.pages.slice(-2)) {
+      assert.deepEqual([page.place, page.night, page.raining], [place, night, rain], title);
+    }
+  }
+});
+
+test('the shipped Japanese vocabulary uses natural wording and marks continuations', async () => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  for (const [seed, wording] of [
+    [143, 'げたを　かわかしました。'], [43, 'おおきな　おかあさんが'],
+    [10, 'はらうと…'], [55, 'まつと…'],
+  ]) {
+    const { pages } = generateBook(model, [], stream(seed));
+    assert.ok(pages.some(p => p.line.includes(wording)), wording);
+  }
+});
+
 test('sampling retries an invalid proposal, then fails closed after five attempts', () => {
   let calls = 0;
   const model = { generate: () => ++calls === 2 ? { title: 'ほし' } : null };

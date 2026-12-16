@@ -6,12 +6,73 @@ import statistics
 import subprocess
 import sys
 import unicodedata
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from corpus import HERE, prepare
 from train_book import corpus
-from train_events import ACTIONS, LINKS, tokenize
+from train_events import LINKS, tokenize
+
+
+ROLES = {'handle', 'share', 'move', 'perform', 'pause', 'talk', 'notice', 'change', 'state'}
+LEAD = re.compile('^(?:「そうだ」|「やってみよう」)　|^(?:' + '|'.join(LINKS) + ')、　')
+
+
+def annotations():
+    # One independent reading of each distinct middle page across both runs.
+    labels = {}
+    for row in (HERE/'middle-pages.tsv').read_text().splitlines():
+        role, text = row.split('\t')
+        if role not in ROLES or not text or text in labels:
+            raise ValueError('invalid or duplicate page annotation: ' + row)
+        labels[text] = role
+    return labels
+
+
+def page_key(book, page):
+    text = page['line'].replace(book['friend'], 'F').replace('$H', 'H')
+    return LEAD.sub('', text).replace('　', '')
+
+
+def middle(book, labels):
+    for page in book['pages'][2:-2]:
+        key = page_key(book, page)
+        if key not in labels:
+            raise ValueError('unclassified middle page: ' + key)
+        yield labels[key]
+
+
+def edits(a, b):
+    """Minimum insertions, deletions and substitutions between role paths."""
+    row = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        prev, row = row, [i]
+        for j, y in enumerate(b, 1):
+            row.append(min(prev[j] + 1, row[-1] + 1, prev[j-1] + (x != y)))
+    return row[-1]
+
+
+def compare_roles(books):
+    labels = annotations()
+    paths = [list(middle(b, labels)) for b in books]
+    print('classified / middle pages', sum(map(len, paths)), '/', sum(len(b['pages'])-4 for b in books))
+    print('role counts', Counter(itertools.chain.from_iterable(paths)))
+    # Sensitivity check: drop descriptions, dialogue/reminders and observations.
+    for exclude in (set(), {'state', 'talk', 'notice'}):
+        runs = [tuple(k for k, _ in itertools.groupby(r for r in path if r not in exclude)) for path in paths]
+        print('excluding', sorted(exclude), 'unique / most common', len(set(runs)), max(Counter(runs).values()),
+              'mean runs', statistics.mean(map(len, runs)), 'empty', runs.count(()),
+              'pairs within two edits', sum(edits(a, b) <= 2 for a, b in itertools.combinations(runs, 2)))
+    # Inspect how tightly the last line is coupled to the opening or to the
+    # page just before the resolution. Both are proxies, not causal judgments.
+    for group in ('opening', 'last middle page'):
+        endings = defaultdict(list)
+        for book in books:
+            key = book['title'] if group == 'opening' else page_key(book, book['pages'][-3])
+            endings[key].append(page_key(book, book['pages'][-1]))
+        repeated = [v for v in endings.values() if len(v) > 1]
+        print(group, 'groups with varied final lines / repeated groups',
+              sum(len(set(v)) > 1 for v in repeated), '/', len(repeated))
 
 
 def normalize(s):
@@ -51,18 +112,7 @@ def audit(root, texts, sequences):
         windows = Counter(g for b in pages for g in grams(b, n))
         print(n, 'pages, shared windows / all distinct windows, most books sharing',
               sum(i > 1 for i in windows.values()), len(windows), max(windows.values()))
-    # Same Japanese predicate probes in both versions. Ignore titles, place,
-    # prop, speaker, sound words and the opening and concluding two pages.
-    paths = []
-    for b in books:
-        moves = []
-        for page in b['pages'][2:-2]:
-            line = page['line'].replace('　', '')
-            act = next((a for a, pattern in ACTIONS.items() if re.search(pattern, line)), '')
-            if act and (not moves or act != moves[-1]):
-                moves.append(act)
-        paths.append(tuple(moves))
-    print('predicate paths / most common', len(set(paths)), max(Counter(paths).values()))
+    compare_roles(books)
     if sequences:
         model = json.loads((HERE.parents[1]/'projects/ai-picture-book/story-v4.bin').read_bytes()[4:])
         edges = {tuple(s.split(':')[-1].rstrip('…').replace(' ', '') for s in e[3]): e[:3] for e in model['edges']}
