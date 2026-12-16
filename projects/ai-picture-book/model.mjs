@@ -70,9 +70,6 @@ export function loadModel(buffer) {
     });
     const [[start, end], title, place, [first, second, reminder, answer, last],
       ending = place, sky, excluded = []] = goals[titleId];
-    // The training motif 種 covers both stages. Only a sprout opening
-    // needs the alternate text, since paths never revisit a motif.
-    const startsSprouted = start === '種' && second.split(':').at(-2) === 'sprout';
     const friend = draw(random, friends, () => 1);
     const length = Number(draw(random, Object.keys(counts.length), k => counts.length[k]));
     if (!Number.isInteger(length) || length < 6 || length > 10) return null;
@@ -80,6 +77,13 @@ export function loadModel(buffer) {
     // Sample without replacement on dead ends. Reserve the solution motif
     // for the last move, never loop back or truncate to make a book fit.
     const path = [];
+    // 種 covers both stages. Read the arrival cue from the current path
+    // so backtracking and inserting a reminder preserve the same stage.
+    function isSprout(a, i) {
+      if (a !== '種') return false;
+      const arrival = i ? path[i - 1][3].at(-1) : second;
+      return arrival.split(':').at(-2) === 'sprout';
+    }
     const visited = new Set([start]);
     let budget = 256;
     const finishers = Object.keys(next).filter(k => next[k].some(e => e[1] === end));
@@ -88,7 +92,7 @@ export function loadModel(buffer) {
       if (i === length) return a === end && pages >= minPages - 1 && pages <= maxPages;
       if (i < length - 1 && finishers.every(k => visited.has(k))) return false;
       const phase = Math.floor(3 * i / length);
-      const moves = i === 0 && startsSprouted ? sproutMoves : next[a];
+      const moves = isSprout(a, i) ? sproutMoves : next[a];
       const options = moves.filter(([, b]) => !visited.has(b) && (b === end) === (i === length - 1)
         && (i !== length - 2 || next[b].some(e => e[1] === end)));
       function score([, b, act, lines]) {
@@ -140,7 +144,7 @@ export function loadModel(buffer) {
         const verb = choose(counts.report);
         const speaker = random() < .5 ? 'H' : 'F';
         const particle = choose(counts.particle) || (verb === 'いいました' ? '' : 'と');
-        add('「' + reminder + '」' + particle + ' ' + speaker + 'が ' + verb, a, 'look');
+        add('「' + reminder + '」' + particle + ' ' + speaker + 'が ' + verb, isSprout(a, i) ? 'sprout' : a, 'look');
       }
       const links = counts['l' + Math.floor(3 * i / length)];
       const word = choose(links);
@@ -207,7 +211,8 @@ const friends = ['うさぎ', 'くま', 'ねこ', 'きつね', 'ぱんだ', 'た
 export const props = 'あおいはな おうかん かい かがみ すず たいこ たこ てがみ はな ぱん ふうせん ふで ふね ほし ほん ぼうし りんご'.split(' ');
 export const effects = ('bird whiteBird chick cloud moon oak silverOak snowOak path shine snow stream clock wave wind ' +
   'bubbles buns clear door fish fruitPair glasses halves meal notes rain rainbow seed singleSeed hangingSeed leafSeed ' +
-  'seedStar sprout ants antBridge pondCarp carpKite carpLeap shadow treeShadow sleep snowman stars sunset tracks train tree').split(' ');
+  'seedStar sprout ants antBridge pondCarp carpKite carpLeap darkClock starClock starClockLater ' +
+  'shadow treeShadow sleep snowman stars sunset tracks train tree').split(' ');
 
 // References are literal. The worker never sees the name or image.
 export function parse(fields, titleId) {

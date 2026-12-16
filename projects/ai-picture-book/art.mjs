@@ -446,13 +446,38 @@ export function paint(canvas, scene, character, page = 0) {
     }
   }
   // Houses are part of the town background. Only explicit clock events get a tower.
-  if (effect === 'clock') {
-    at(481, 171, .85, 0, () => {
-      path('M-47 278 V0 H47 V278Z', '#329cab');
+  const nightClock = ['darkClock', 'starClock', 'starClockLater'].includes(effect);
+  if (effect === 'clock' || nightClock) {
+    at(481, nightClock ? 190 : 171, nightClock ? 1.8 : .85, 0, () => {
+      const base = nightClock ? 190 : 278;
+      path(`M-47 ${base} V0 H47 V${base}Z`, '#329cab');
       path('M-66 0 L0 -98 L66 0Z', navy);
       oval(0, 59, 37, 37, cream);
-      // One o'clock. The short hand is 30 degrees clockwise from vertical.
-      path('M0 31 V59 L10 41.68', ink, 5);
+      if (!nightClock) {
+        // One o'clock. The short hand is 30 degrees clockwise from vertical.
+        path('M0 31 V59 L10 41.68', ink, 5);
+        return;
+      }
+      // The blue hands disappear against the night sky until the stars arrive.
+      path('M-19 190 V149 A19 19 0 0 1 19 149 V190Z', navy);
+      oval(10, 165, 3, 3, gold);
+      oval(0, 59, 34, 34, '#393b6d');
+      for (let i = 0; i < 12; i++) {
+        at(0, 59, 1, i * tau / 12, () => oval(0, -31, 1, 1, cream));
+      }
+      if (effect === 'darkClock') return;
+      // Five minutes pass between the two views of the lit tower.
+      const minutes = effect === 'starClock' ? 10 : 15;
+      function hand(length, angle) {
+        at(0, 59, 1, angle, () => {
+          path(`M0 0 V${-length}`, cream, 2.5);
+          oval(0, -length, 10, 10, '#ffbb2944');
+          star(0, -length, .15, gold, -angle);
+        });
+      }
+      hand(18, (10 + minutes / 60) * tau / 12);
+      hand(24, minutes * tau / 60);
+      oval(0, 59, 2.5, 2.5, gold);
     });
   }
   if (effect === 'snow') for (let i = 0; i < 38; i++) oval(rand() * 960, rand() * 600, 9, 9, cream);
@@ -761,7 +786,7 @@ export function paint(canvas, scene, character, page = 0) {
     seedGrain(480, 546, .6);
   } else if (scene.seedCount === 5) {
     for (const x of [396, 438, 480, 522, 564]) seedGrain(x, 546, .6);
-  } else if (effect === 'seed' && /たね/.test(line) && !line.includes('めを')) {
+  } else if (effect === 'seed') {
     for (const x of [445, 486, 527]) {
       oval(x, 546, 19, 28, '#96582c', .6);
       oval(x - 4, 542, 6, 14, '#f6c586', .6);
@@ -771,10 +796,6 @@ export function paint(canvas, scene, character, page = 0) {
     path('M487 568 Q456 518 487 491', green, 10);
     oval(505, 478, 17, 33, leaf, .85);
     oval(458, 505, 15, 29, green, -.98);
-  } else if (effect === 'seed') {
-    oval(486, 572, 53, 14, '#ab6338');
-    path('M487 568 V502', green, 9);
-    for (const d of [-1, 1]) oval(487 + d * 25, 503, 17, 34, green, d);
   }
   // Leave the expression visible even on close-up flights.
   const headX = heroX + 265 * scale * Math.sin(angle);
