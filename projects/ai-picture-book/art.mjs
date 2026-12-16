@@ -216,6 +216,22 @@ export function paint(canvas, scene, character, page = 0) {
     });
   }
 
+  function carp(x, y, size, angle, kite) {
+    at(x, y, size, angle, () => {
+      const body = kite ? '#1761ad' : '#dc4221';
+      const fin = kite ? '#21acbd' : '#ff9439';
+      path('M-37 0 L-88 -37 Q-76 0 -88 37Z M-33 -20 Q-20 -54 18 -27Z', fin);
+      oval(0, 0, 59, 33, body);
+      for (const dx of [-34, -14, 6]) {
+        path(`M${dx} -19 q15 9 0 18 q15 9 0 18`, cream, 4);
+      }
+      oval(-4, 21, 19, 8, fin, -.43);
+      oval(35, -7, 12, 12, cream);
+      oval(38, -7, 7, 7, ink);
+      path('M43 10 Q48 16 55 11', cream, 3);
+    });
+  }
+
   function town(castle) {
     for (let i = 0; i < 7; i++) {
       at(84 + i * 132, castle ? 124 + Math.abs(i - 3) * 48 : 227 + rand() * 98, 1, 0, () => {
@@ -478,8 +494,17 @@ export function paint(canvas, scene, character, page = 0) {
       oval(0, 0, 68, 62, fur);
     });
   }
-  if (/ありの|さいごの　あり/.test(line)) {
-    for (let i = 0; i < 10; i++) at(175 + i * 69, 654 + 17 * Math.sin(i), .9, 0, () => {
+  if (effect === 'ants' || effect === 'antBridge') {
+    const crossing = effect === 'antBridge';
+    path('M470 481 Q435 590 363 720 H617 Q507 566 506 481Z', '#4eb5ce');
+    path('M466 550 h30 M441 605 h54 M478 707 h67', '#c0f3fa', 6);
+    if (crossing) {
+      path('M309 679 H659 M577 679 l52 21', '#97532c', 24);
+      path('M311 672 H651', '#dd934b', 6);
+      oval(654, 696, 24, 11, green, -.3);
+    }
+    const start = crossing ? (pose === 'give' ? 338 : 515) : 188;
+    for (let i = 0; i < 3; i++) at(start + i * 78, 650, 1.45, 0, () => {
       for (const x of [-9, 0, 9]) path(`M${x} 0 l-5 11`, ink, 3);
       oval(-10, 0, 10, 7, ink);
       oval(0, 0, 6, 5, ink);
@@ -741,6 +766,11 @@ export function paint(canvas, scene, character, page = 0) {
       oval(x, 546, 19, 28, '#96582c', .6);
       oval(x - 4, 542, 6, 14, '#f6c586', .6);
     }
+  } else if (effect === 'sprout') {
+    oval(486, 572, 65, 16, '#ab6338');
+    path('M487 568 Q456 518 487 491', green, 10);
+    oval(505, 478, 17, 33, leaf, .85);
+    oval(458, 505, 15, 29, green, -.98);
   } else if (effect === 'seed') {
     oval(486, 572, 53, 14, '#ab6338');
     path('M487 568 V502', green, 9);
@@ -778,7 +808,26 @@ export function paint(canvas, scene, character, page = 0) {
     const x = 91 + i * 128, y = 70 + rand() * 67;
     if (clear(x, y, 42)) item(x, y, .85, 'ぱん');
   }
-  if (sea && (effect === 'fish' || /すなを|ほりすすみ|まがりかど/.test(line))) {
+  if (['pondCarp', 'carpKite', 'carpLeap'].includes(effect)) {
+    oval(480, 645, 195, 58, '#4eb5ce');
+    for (const x of [355, 578]) oval(x, 663, 38, 4, '#c0f3fa');
+    if (effect !== 'pondCarp') {
+      const raised = pose === 'wave';
+      const handX = heroX + (flip ? -1 : 1) * (raised ? 147 : 109) * scale;
+      const handY = feet - (raised ? 222 : 153) * scale;
+      path(`M493 117 Q490 274 ${handX} ${handY}`, ink, 4);
+      path('M396 130 Q355 134 335 108 T270 94', gold, 9);
+      path('M397 136 Q357 155 323 130 T283 121', red, 7);
+      carp(493, 117, 1.43, -.2, true);
+    }
+    const leap = effect === 'carpLeap';
+    const splash = leap || (effect === 'pondCarp' && pose === 'wave');
+    if (splash) {
+      path('M433 635 Q424 591 400 592 M524 635 Q531 584 555 582', '#baf8ff', 9);
+      for (let i = 0; i < (leap ? 9 : 2); i++) oval(451 + 23 * (i % 3), 615 - i * 32, 6, 12, '#4eb5ce');
+    }
+    carp(485, leap ? 241 : splash ? 532 : 638, 1.13, splash ? -.77 : -.1, false);
+  } else if (sea && (effect === 'fish' || /すなを|ほりすすみ|まがりかど/.test(line))) {
     const channel = /みぞ|みちが|まがりかど|ぬけました|あとから|かえれました/.test(line);
     if (channel) path('M483 640 Q548 557 473 465', '#35b3ba', line.includes('せまい') ? 35 : 82);
     oval(480, 637, 139, 46, '#35b3ba');

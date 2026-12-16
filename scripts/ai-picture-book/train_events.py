@@ -144,7 +144,10 @@ def lexicon(counts, train_ids):
         a, b, act = key[0], key[1], key[2:]
         if act not in ACTIONS or a == b or not counts.get(a, {}).get(b):
             raise ValueError('unobserved or unsupported transition ' + key)
-        edges.append([a, b, act, text.split('/')])
+        versions = [v.split('/') for v in text.split('|')]
+        if len(versions) != (2 if a == '種' else 1) or any(len(v) != len(versions[0]) for v in versions):
+            raise ValueError('invalid sprout alternative ' + key)
+        edges.append([a, b, act, *versions])
     return goals, edges
 
 

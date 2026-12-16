@@ -115,7 +115,8 @@ def audit(root, texts, sequences):
     compare_roles(books)
     if sequences:
         model = json.loads((HERE.parents[1]/'projects/ai-picture-book/story-v4.bin').read_bytes()[4:])
-        edges = {tuple(s.split(':')[-1].rstrip('…').replace(' ', '') for s in e[3]): e[:3] for e in model['edges']}
+        edges = {tuple(s.split(':')[-1].rstrip('…').replace(' ', '') for s in pages): e[:3]
+                 for e in model['edges'] for pages in e[3:]}
         paths = []
         for book in books:
             # Invert only the deliberately restricted surface vocabulary.
