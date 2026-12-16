@@ -52,18 +52,16 @@ Both local utterances emitted start and end events and the reader displayed
 **おしまい** on page two. This checks the browser integration without rating
 voice quality or testing a physical phone.
 
-## Current model for [#88](https://github.com/takahirox/sandbox/issues/88)
+## Current model for [#90](https://github.com/takahirox/sandbox/issues/90)
 
-[Training, provenance, browser measurements and three complete illustrated books](picture-book-v4.md)
-cover the new local model. It learns event sequences from 184 Japanese children's
-stories, with another 29 set aside. The model chooses a path from an opening
-problem to a compatible solution using Japanese scene vocabulary. Local
-rules keep the pages short, bind the same child and animal, and select
-illustration cues. Short passages can recur. An opening can take different
-routes to the same ending.
+The worker generates Japanese prose one token at a time with a local GRU
+trained on 184 Aozora Bunko stories. See [training, rights and three
+complete browser samples](picture-book-v5.md). The [v4 event model](picture-book-v4.md)
+is historical. V5 can repeat ideas, use awkward Japanese or lose the thread
+of the story. Preview the pages before reading aloud.
 
-The worker checks the digest of `story-v4.bin` and makes up to five
-proposals. The main thread inserts the name literally and draws and encodes
+The worker checks the digest of `story-v5.bin` and makes up to five
+attempts. The main thread inserts the name literally and draws and encodes
 one page at a time. A job can be canceled during inference or between
 images. The 15-second deadline, failure recovery and storage format remain
 unchanged. No books, name or pictures go to a server.

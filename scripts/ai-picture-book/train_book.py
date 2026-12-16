@@ -1,4 +1,4 @@
-"""Historical v3 baseline. See train_events.py for the shipped model."""
+"""Historical v3 baseline. See train_prose.py for the shipped model."""
 import random
 import sys
 from collections import Counter

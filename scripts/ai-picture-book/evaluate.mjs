@@ -102,13 +102,13 @@ try {
   const seeds = samples ? [1, 2, 3] : narrate ? [1] : [1, 2, 3, 4];
   for (const [i, draw] of seeds.entries()) {
     seed = draw;
-    if (!i || samples) {
+    if (!i) {
       await page.goto(server.origin + '/sandbox/projects/ai-picture-book/');
       await page.fill('#name', 'そら');
       await page.locator('#file').setInputFiles(await portraitFile(page));
       await page.waitForSelector('#use:enabled');
     }
-    const stats = await page.evaluate(sel => window.measure(sel), i && !samples ? '#again' : '#make');
+    const stats = await page.evaluate(sel => window.measure(sel), i ? '#again' : '#make');
     await page.click('#save');
     await page.getByText('ほぞんずみ').waitFor();
     stats.saved = await page.evaluate(async ids => {
@@ -131,22 +131,31 @@ try {
     }
     console.log(JSON.stringify(stats, (_, v) => typeof v === 'number' ? +v.toFixed(2) : v));
     if (samples) {
-      const jpg = await page.evaluate(async count => {
+      const jpg = await page.evaluate(async pages => {
+        const count = pages.length;
         const sheet = document.createElement('canvas');
         sheet.width = 960;
-        sheet.height = 240 * Math.ceil(count / 3);
+        sheet.height = 304 * Math.ceil(count / 3);
         const c = sheet.getContext('2d');
         c.fillStyle = '#fffcf0';
         c.fillRect(0, 0, sheet.width, sheet.height);
+        c.font = '14px sans-serif';
+        c.fillStyle = '#302b41';
+        c.textAlign = 'center';
         for (let j = 0; j < count; j++) {
           const image = document.querySelector('article img');
           await image.decode();
-          c.drawImage(image, j % 3 * 320, Math.floor(j / 3) * 240, 320, 240);
+          const text = document.querySelector('article p').textContent;
+          if (text !== pages[j].line.replaceAll('$H', 'そら')) throw Error('reader mismatch');
+          const x = j % 3 * 320, y = Math.floor(j / 3) * 304;
+          c.drawImage(image, x, y, 320, 240);
+          const lines = text.match(/.{1,20}/gu);
+          lines.forEach((line, k) => c.fillText(line, x + 160, y + 259 + k * 19, 308));
           document.querySelector('#next').click();
         }
         return sheet.toDataURL('image/jpeg', .88).split(',')[1];
-      }, stats.model.pages.length);
-      await writeFile('docs/picture-book-v4-' + seed + '.jpg', Buffer.from(jpg, 'base64'));
+      }, stats.model.pages);
+      await writeFile('docs/picture-book-v5-' + seed + '.jpg', Buffer.from(jpg, 'base64'));
     }
   }
 } finally {
