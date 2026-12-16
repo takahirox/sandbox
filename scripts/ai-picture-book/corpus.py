@@ -105,8 +105,9 @@ def manifest():
     return rows
 
 
-def prepare(cache, fetch=False):
-    rows = manifest()
+def prepare(cache, fetch=False, rows=None):
+    if rows is None:
+        rows = manifest()
     if fetch:
         cache.mkdir(parents=True, exist_ok=True)
         if not (cache/'catalog.zip').exists():
