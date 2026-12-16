@@ -4,7 +4,60 @@ import { after, before, test } from 'node:test';
 import { chromium } from '../workers/persistent-counter/node_modules/playwright/index.mjs';
 import { previewServer } from '../scripts/capture_screenshots.mjs';
 import { prepare, portraitFile, stream } from '../scripts/ai-picture-book/sample.mjs';
-import { effects, generateBook, loadModel, modelByteLimit, modelURL, places, props } from '../projects/ai-picture-book/model.mjs';
+import { effects, generateBook, hasNarrativeConflict, loadModel, modelByteLimit, modelURL, places, props } from '../projects/ai-picture-book/model.mjs';
+
+// Spaces mark model word boundaries, including particles and auxiliaries.
+const conflict = text => hasNarrativeConflict(text.split(' '));
+
+test('a dialogue turn cannot give the same speaker both sides of a question', () => {
+  const question = '「 どうして ？ 」 と 魚 が 聞き まし た 。 ';
+  assert.ok(conflict(question + '「 昔 から 」 と 魚 が 答え まし た 。'));
+  assert.ok(!conflict(question + '「 昔 から 」 と $H が 答え まし た 。'));
+  assert.ok(conflict('$F は 「 どこ ？ 」 と 尋ね た 。 $F が 「 森 」 と 答え た 。'));
+  assert.ok(!conflict('$F は 「 どこ ？ 」 と 尋ね た 。 $H が 「 森 」 と 答え た 。'));
+  assert.ok(conflict('小鳥 は 驚い て 、 小鳥 を 助け まし た 。'));
+  assert.ok(!conflict('小鳥 は 驚い た 。 $H が 小鳥 を 助け まし た 。'));
+});
+
+test('an achievement may follow a plan or failed attempt, but cannot restart without a new event', () => {
+  const built = '雪だるま を 作り まし た 。 ';
+  const completed = '雪だるま が でき まし た 。';
+  assert.ok(conflict(built + '「 やっ た 」 と $H が 言い まし た 。 ' + completed));
+  assert.ok(conflict('船 を 作り まし た 。 $F と 船 を 作る こと に し まし た 。'));
+  assert.ok(conflict('絵 を 描き 始め た 。 絵 を 描く こと に し た 。'));
+  assert.ok(!conflict('雪だるま を 作る こと に し た 。 作れ なかっ た 。 ' + completed));
+  assert.ok(!conflict(built + '船 が 完成 し まし た 。'));
+  assert.ok(!conflict(built + '溶け て しまっ た 。 翌日 、 ' + completed));
+  assert.ok(!conflict('「 雪だるま を 作っ た 。 」 と 言っ た 。 ' + completed));
+});
+
+test('inflection checks distinguish a malformed past from a wish or a different verb', () => {
+  assert.ok(conflict('空 へ 飛ん で いき た 。'));
+  assert.ok(conflict('海 に 行き た 。'));
+  assert.ok(!conflict('空 へ 飛ん で いっ た 。'));
+  assert.ok(!conflict('海 に 行き たい 。 空 へ 飛ん で いき まし た 。'));
+  assert.ok(!conflict('長く 生き た 。'));
+});
+
+test('the four high-scoring review proposals are rejected even with the original cast and history', async () => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  // Replay the old title IDs independently so a changed winner in an earlier
+  // book cannot hide a regression. The third draw now chooses the cast.
+  for (const [seed, recent, attempts] of [
+    [1504, [179, 471, 391], 4],
+    [1506, [245, 274, 179, 471, 391], 3],
+    [1509, [219, 662, 331, 245, 274, 179], 3],
+    [1510, [471, 219, 662, 331, 245, 274], 3],
+  ]) {
+    const random = stream(seed);
+    let book;
+    for (let i = 0; i < attempts; i++) {
+      let draw = 0;
+      book = model.generate(() => ++draw === 3 ? 0 : random(), recent);
+    }
+    assert.equal(book, null, `seed ${seed}`);
+  }
+});
 
 test('the shipped Transformer samples personalized, illustrated pages within the reading bounds', async () => {
   const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
@@ -61,17 +114,17 @@ test('a matching teacher fingerprint vetoes a completed neural sample', async ()
   assert.equal(loadModel(bytes.buffer).generate(stream(2)), null);
 });
 
-test('sampling retries an invalid proposal, then fails closed after five attempts', () => {
+test('sampling retries an invalid proposal, then fails closed after eight attempts', () => {
   let calls = 0;
   const model = { generate: () => ++calls === 2 ? { title: 'ほし', score: 3 } : null };
   assert.deepEqual(generateBook(model, []), { attempts: 2, title: 'ほし', score: 3 });
   assert.equal(generateBook(model, []), null);
-  assert.equal(calls, 7);
+  assert.equal(calls, 10);
 });
 
 test('ranking keeps a usable earlier book when later attempts score lower or fail', () => {
-  const proposals = [{ score: 1 }, { score: 2 }, null, { score: 0 }, null];
-  assert.deepEqual(generateBook({ generate: () => proposals.shift() }, []), { score: 2, attempts: 5 });
+  const proposals = [{ score: 1 }, { score: 2 }, null, { score: 0 }, null, null, null, null];
+  assert.deepEqual(generateBook({ generate: () => proposals.shift() }, []), { score: 2, attempts: 8 });
   assert.equal(proposals.length, 0);
 });
 

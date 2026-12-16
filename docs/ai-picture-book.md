@@ -62,9 +62,10 @@ repeat actions, misread words or end a story abruptly. Preview the pages
 before reading aloud. Earlier versions include the [v6 Transformer](picture-book-v6.md),
 [v5 GRU](picture-book-v5.md) and [v4 event model](picture-book-v4.md).
 
-The worker checks the digest of `story-v7.bin` and ranks up to five
-complete proposals. The main thread inserts the name literally and draws and encodes
-one page at a time. A job can be canceled during inference or between
+The worker checks the digest of `story-v7.bin` and tries up to eight
+proposals. It checks dialogue roles, action order and verb forms before
+ranking the surviving books. The main thread inserts the name literally,
+then draws and encodes one page at a time. A job can be canceled during inference or between
 images. The 15-second deadline, failure recovery and storage format remain
 unchanged. No books, name or pictures go to a server.
 
