@@ -1,7 +1,7 @@
 # Japanese picture books from story events
 
 For [#88](https://github.com/takahirox/sandbox/issues/88), the [reader](ai-picture-book.md)
-now ships a **102,757-byte** statistical model. On the same 64 seeds as
+now ships a **102,767-byte** statistical model. On the same 64 seeds as
 [v3](picture-book-long.md), 64 books finished on the first try. None repeated a
 full training work. Of 2,016 pairs of generated books, none shared even half
 of the shorter book's distinct normalized 12-character passages. V3 had 76
@@ -174,7 +174,7 @@ cache=$(mktemp -d)
 python3 scripts/ai-picture-book/corpus.py fetch "$cache"
 python3 scripts/ai-picture-book/train_events.py "$cache"
 shasum -a 256 projects/ai-picture-book/story-v4.bin
-# ab36ee4d351f7aa4c2a02f4451fbaa7ca51effea155a3496722ca17c48caa9fe
+# ec57070c21d218d5d30e2b03857b28e56ae093f45905379c47cc880490704e99
 python3 -m unittest discover -s tests -v
 node --test tests/ai-picture-book.test.mjs
 node --test tests/gallery.test.mjs
@@ -237,16 +237,17 @@ five initial v4 proposals failed, so retaining retries matters. All 145
 clockless villages avoided clock cues and chimes. Both closing pages
 were dry and sunlit in those books and in all 62 snow-country books,
 which returned to ゆきやま. Regression seeds include 10, 58, 214, 367
-and 381. All 287 scenes where the town fell asleep showed night and
+and 381. All 289 scenes where the town fell asleep showed night and
 all 199 morning apple scenes showed daylight. Seed 64 now follows a
 sound to a hollow tree. In seed 718 the chick taps its beak and
 flies only after riding the kite.
 
-All 104 mid-story sprouting events used a sprout continuation, including
-10 with an intervening reminder. All 107 あおいとけいだい books
-used the dark dial and both star-lit clock views. Chromium canvas checks
-cover the hidden hands and the stars moving from 10:10 to 10:15 in seed
-36, alongside the ordinary one-o'clock scene.
+All 105 mid-story sprouting events used a sprout continuation, including
+10 with an intervening reminder. In all 107 あおいとけいだい books,
+the ordinary dial appeared only on the first page. The opening excludes
+`clock` events so the one-o'clock chime cannot reveal the hands on page 3
+as it did in seed 1153. Chromium canvas tests check that seed, the ordinary
+one-o'clock scene and the stars moving from 10:10 to 10:15 in seed 36.
 
 ### What varies in the middle
 
@@ -341,7 +342,7 @@ decode and two frames. Gap is the longest animation-frame interval.
 | v4 3 | 19 | 2.4 | 0.7 | 9.2 | 319.3 | 366.4 | 22 | 17.3 |
 | v4 4 | 16 | 2.4 | 0.8 | 9.1 | 270.1 | 317.1 | 19 | 17.3 |
 
-Model bytes fell from 492,112 to 102,757 uncompressed. The timing and
+Model bytes fell from 492,112 to 102,767 uncompressed. The timing and
 memory measurements used the 101,352-byte export before the illustration
 cue updates. The learned counts stayed identical. A separate idle
 document loaded each model with GC before and after. CDP used JS heap
