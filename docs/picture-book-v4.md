@@ -1,7 +1,7 @@
 # Japanese picture books from story events
 
 For [#88](https://github.com/takahirox/sandbox/issues/88), the [reader](ai-picture-book.md)
-now ships a **102,700-byte** statistical model. On the same 64 seeds as
+now ships a **102,757-byte** statistical model. On the same 64 seeds as
 [v3](picture-book-long.md), 64 books finished on the first try. None repeated a
 full training work. Of 2,016 pairs of generated books, none shared even half
 of the shorter book's distinct normalized 12-character passages. V3 had 76
@@ -137,8 +137,10 @@ from a work without memorizing its wording. No v3 teacher rows enter v4.
    the kite ride. The blue flower keeps its color through discovery,
    sniffing and reflection. The decoder keeps the seed count and the
    bird or tree color across consecutive views of the same subject.
-   The two openings marked `sprout` use the wording after `|` on the
-   first move from 種. Both versions have the same page count. In seed
+   Both sprout openings and the watering event 水種贈る mark the plant
+   as `sprout`. Reminders keep that drawing and the next move from 種
+   uses the wording after `|`. Both versions have the same page count.
+   The apple planting ending excludes sprouts because it needs seeds. In seed
    281 the travelers ask a neighboring flower for directions. The sprout
    blooms only after the child brings back the light.
    Separate cues show five seeds in a star, two fruits between branches
@@ -172,7 +174,7 @@ cache=$(mktemp -d)
 python3 scripts/ai-picture-book/corpus.py fetch "$cache"
 python3 scripts/ai-picture-book/train_events.py "$cache"
 shasum -a 256 projects/ai-picture-book/story-v4.bin
-# 1bca37bf80d5699d36286b4f5862ea90e65fcf2a9b5151344c4b3aa096e72b8f
+# ab36ee4d351f7aa4c2a02f4451fbaa7ca51effea155a3496722ca17c48caa9fe
 python3 -m unittest discover -s tests -v
 node --test tests/ai-picture-book.test.mjs
 node --test tests/gallery.test.mjs
@@ -211,14 +213,14 @@ compare the learned representation and repetition *between* generated books.
 | Characters per page including punctuation | 15–41 | 14–40 |
 | Pairs sharing ≥50% / ≥80% of 12-grams | 76 / 23 | 0 / 0 |
 | Maximum pair containment | 100% | 43.1% |
-| Shared single pages / distinct pages | 269 / 458 | 315 / 594 |
-| Shared two-page passages / distinct | 251 / 498 | 194 / 834 |
+| Shared single pages / distinct pages | 269 / 458 | 316 / 595 |
+| Shared two-page passages / distinct | 251 / 498 | 194 / 835 |
 | Shared four-page passages / distinct | 222 / 541 | 47 / 1,006 |
 | Shared six-page passages / distinct | 190 / 557 | 5 / 922 |
 | Classified middle pages / total | 1,009 / 1,009 | 991 / 991 |
 | Distinct middle sequences, all nine roles | 53 | 64 |
 | Distinct sequences, six action roles only | 51 | 64 |
-| Pairs within two edits, all roles / actions only | 46 / 111 | 0 / 56 |
+| Pairs within two edits, all roles / actions only | 46 / 111 | 0 / 55 |
 | Repeated openings with multiple final lines | 16 / 17 | 0 / 21 |
 | Repeated last middle pages with multiple final lines | 2 / 14 | 6 / 10 |
 | Opening problems / largest group | 26 / 6 | 38 / 4 |
@@ -236,19 +238,25 @@ clockless villages avoided clock cues and chimes. Both closing pages
 were dry and sunlit in those books and in all 62 snow-country books,
 which returned to ゆきやま. Regression seeds include 10, 58, 214, 367
 and 381. All 287 scenes where the town fell asleep showed night and
-all 231 morning apple scenes showed daylight. Seed 64 now follows a
+all 199 morning apple scenes showed daylight. Seed 64 now follows a
 sound to a hollow tree. In seed 718 the chick taps its beak and
 flies only after riding the kite.
+
+All 104 mid-story sprouting events used a sprout continuation, including
+10 with an intervening reminder. All 107 あおいとけいだい books
+used the dark dial and both star-lit clock views. Chromium canvas checks
+cover the hidden hands and the stars moving from 10:10 to 10:15 in seed
+36, alongside the ordinary one-o'clock scene.
 
 ### What varies in the middle
 
 The training tokenizer's substring rules confuse はずみます with seeing,
 こまっています with waiting and とけいって with going. They also missed
-644 of 991 v4 middle pages. The previous predicate comparison is withdrawn.
+643 of 991 v4 middle pages. The previous predicate comparison is withdrawn.
 The paired audit now uses [whole-page annotations](../scripts/ai-picture-book/middle-pages.tsv)
 made by reading the generated Japanese from both versions. Exclude the
 first and last two pages, mask the speakers, remove spaces and strip
-optional leading connectives or encouragement. Each of the 739 distinct
+optional leading connectives or encouragement. Each of the 740 distinct
 texts gets one label for the main event. The audit requires an exact
 match and stops on missing, invalid or duplicate annotations. No model
 action tags, poses or title IDs enter these sequences.
@@ -265,10 +273,10 @@ agreement. New output can require fresh annotations.
 Collapse neighboring repeats. As a sensitivity check, first remove
 speech, observation and description, then collapse. This leaves 609
 v3 and 603 v4 action pages before collapsing and an average of 7.69
-and 7.11 runs per book afterward. No sequence is empty. Count pairs
+and 7.13 runs per book afterward. No sequence is empty. Count pairs
 within two single-role insertions, deletions or substitutions to see
 how much exact uniqueness depends on small changes. This fixed threshold
-is sensitive to length. V4 still has 56 similar action pairs. Movement
+is sensitive to length. V4 still has 55 similar action pairs. Movement
 rose from 119 to 199 pages while direct handling fell from 188 to 102.
 The shift includes both the travelers' actions and movement in the scenery.
 
@@ -333,7 +341,7 @@ decode and two frames. Gap is the longest animation-frame interval.
 | v4 3 | 19 | 2.4 | 0.7 | 9.2 | 319.3 | 366.4 | 22 | 17.3 |
 | v4 4 | 16 | 2.4 | 0.8 | 9.1 | 270.1 | 317.1 | 19 | 17.3 |
 
-Model bytes fell from 492,112 to 102,700 uncompressed. The timing and
+Model bytes fell from 492,112 to 102,757 uncompressed. The timing and
 memory measurements used the 101,352-byte export before the illustration
 cue updates. The learned counts stayed identical. A separate idle
 document loaded each model with GC before and after. CDP used JS heap

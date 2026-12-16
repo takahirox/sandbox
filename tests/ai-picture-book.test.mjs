@@ -85,6 +85,32 @@ test('an existing sprout stays a sprout until the light returns', async () => {
   assert.ok(pages(1).some(p => p.line.includes('ぱっと　はなが　さきました')));
 });
 
+test('watering turns a seed into a sprout for reminders and every onward route', async () => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  for (const [seed, effect, words] of [
+    [5, 'sprout', /めの　さきで/], [31, 'sprout', /めの　そばで/],
+    [124, 'oak', /ちかくの　りんご/], [129, 'sprout', /めが　ゆびさす/],
+    [193, 'item', /となりの　はな/], [871, 'sprout', /めが　つぶやいた/],
+    [1274, 'item', /ぱんくず/], [1440, 'item', /めの　そばで　すず/],
+  ]) {
+    const { pages } = generateBook(model, [], stream(seed));
+    const i = pages.findIndex(p => p.line.includes('たねが　めを　だしました'));
+    assert.ok(i > 0 && pages[i].effect === 'sprout');
+    if (seed === 871) {
+      assert.match(pages[i + 1].line, /おもいました/);
+      assert.equal(pages[i + 1].effect, 'sprout');
+    }
+    const next = pages[i + (seed === 871 ? 2 : 1)];
+    assert.equal(next.effect, effect);
+    assert.match(next.line, words);
+    assert.doesNotMatch(pages.slice(i + 1, i + 3).map(p => p.line).join(''), /たね/);
+  }
+  // The apple ending needs seeds still available to plant.
+  const apple = generateBook(model, [], stream(90));
+  assert.match(apple.pages.at(-2).line, /りんごの　たね/);
+  assert.ok(apple.pages.every(p => p.effect !== 'sprout'));
+});
+
 test('the old friend predates the search and the chick needs the kite before it can fly', async () => {
   const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
   for (const seed of [64, 302]) {
@@ -778,6 +804,38 @@ test('denied camera, bad file and canceled decode allow local recovery', async t
   assert.ok(await page.isEnabled('#make'));
 });
 
+test('the night tower hides its hands until two stars light the tips and move', async t => {
+  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
+  const { pages } = generateBook(model, [], stream(36));
+  const scenes = [pages[1], ...pages.slice(-2)];
+  assert.deepEqual(scenes.map(p => p.effect), ['darkClock', 'starClock', 'starClockLater']);
+  assert.ok(scenes.every(p => p.place === 'まち' && p.night && !p.raining));
+  const { page } = await open(t);
+  const views = await page.evaluate(async scenes => {
+    const { paint } = await import('./art.mjs');
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    function matches(x, y, rgb) {
+      const pixel = ctx.getImageData(x, y, 1, 1).data;
+      return rgb.every((v, i) => Math.abs(pixel[i] - v) < 17);
+    }
+    const cream = [255, 243, 207], gold = [255, 187, 41];
+    return scenes.map((scene, i) => {
+      paint(canvas, scene, null, [1, 16, 17][i]);
+      // Probe the rim, the dial center and both hands at 10:10 and 10:15.
+      return [matches(481, 232, cream), matches(481, 296, [57, 59, 109]),
+        matches(455, 278, gold) && matches(472, 290, cream),
+        matches(518, 274, gold) && matches(500, 285, cream),
+        matches(524, 296, gold) && matches(502, 296, cream)];
+    });
+  }, scenes);
+  assert.deepEqual(views, [
+    [true, true, false, false, false],
+    [true, false, true, true, false],
+    [true, false, true, false, true],
+  ]);
+});
+
 test('the tower reads one and the blue flower stays visible in and above the water', async t => {
   const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
   const clocks = [11, 24, 46].map(seed => {
@@ -865,6 +923,7 @@ test('the shipped stories keep counts, colors and subjects across consecutive pa
 test('counted objects, colors, tree silhouette and worn glasses reach the canvas', async t => {
   const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
   const scenes = [[1, 15], [10, 14], [68, 7], [9, 16], [7, 16], [44, 14], [14, 12], [19, 1]]
+    .concat([[5, 11], [5, 12], [31, 17], [31, 18], [871, 7], [69, 8]])
     .map(([seed, n]) => [generateBook(model, [], stream(seed)).pages[n - 1], n - 1]);
   const { page } = await open(t);
   const result = await page.evaluate(async scenes => {
@@ -903,9 +962,16 @@ test('counted objects, colors, tree silhouette and worn glasses reach the canvas
     const tree = pixels(470, 480, 20, 40, shade) > 650 && pixels(375, 570, 210, 55, shade) > 9500;
     draw(7);
     const glasses = [275, 345].every(x => pixels(x - 15, 324, 30, 10, navy) > 100);
-    return { singles, star, fruit, bird, silver, tree, glasses };
+    const sprouts = [8, 9, 10, 11, 12].every(i => {
+      draw(i);
+      return pixels(485, 460, 40, 40, [108, 173, 88]) > 900 && pixels(420, 520, 130, 35, grain) === 0;
+    });
+    draw(13);
+    const seeds = pixels(420, 520, 130, 50, grain) > 3000;
+    return { singles, star, fruit, bird, silver, tree, glasses, sprouts, seeds };
   }, scenes);
-  assert.deepEqual(result, { singles: true, star: true, fruit: true, bird: true, silver: true, tree: true, glasses: true });
+  assert.deepEqual(result, { singles: true, star: true, fruit: true, bird: true, silver: true, tree: true, glasses: true,
+    sprouts: true, seeds: true });
 });
 
 test('three ants cross the branch and only the last leap puts two carp in the sky', async t => {
