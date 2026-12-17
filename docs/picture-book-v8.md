@@ -14,7 +14,9 @@ and v8 with the same independent random seeds 1–24, no history, and kept
 every result. Counts use predicted kana with role markers, excluding
 punctuation and spacing. The per-page count uses the displayed animal
 and the two-character child marker. The browser resolves some readings
-in context after the copy check.
+in context after the copy check. This table and the training-text
+overlap audit use the [original v8 decoder](https://github.com/takahirox/sandbox/tree/f979135e9f48b3b1400440ba39f4e4a2b09a3470).
+The [ranking replay](#ranking-replay) below covers the subsequent change.
 
 | Independent draws | V7 | V8 |
 | --- | ---: | ---: |
@@ -74,6 +76,44 @@ repeated actions especially noticeable. I see better pacing on the
 page and occasional more developed scenes. I cannot claim consistent
 improvement in causal writing or endings, or isolate a literary style
 effect from the length and decoding changes.
+
+### Ranking replay
+
+The original decoder rewarded outcomes even when the narration repeated
+them. With the original title history, seed 9621's second proposal
+restated making friends across four pages. Its score fell from 2.53 to
+0.53 after matching 作ることができた, 作りました and 友達になり.
+Seed 9623's fifth proposal described the island shaking twice in one
+sentence (島は揺れ、島が揺れました). Its score fell from 2.76 to
+0.91. Both now fall below the 2.45 early exit. A detected action loop
+reduces the score and cancels positive outcome bonuses for the whole
+proposal. It can still win when alternatives are weak or time runs out.
+
+I read all three 16-page books from the revised session. The first
+selection changes the subsequent title history.
+
+* In 9621 (ほん, six attempts) the child opens a magic book, visits an
+  old town and closes the book to return home. The guiding voice
+  goes unexplained, but the ending follows from the opening.
+* 9622 (き, five attempts) moves from a wish for friends to playing
+  together and thanking the child. The garden sentence on page eight
+  breaks down grammatically and the child's sadness is unexplained.
+* 9623 (ふうせん, eight attempts) follows a call to a balloon with a
+  flight and a goodbye. The sky trip is described several times and
+  the child's landing is missing.
+
+I also ran the Chromium layout check on the built site with these three
+seeds. The same titles and attempt counts came back. All 48 pages fit
+at 390 × 800, 412 × 820 and 1280 × 720 without clipping or scrolling.
+
+Replaying the twelve published session examples left all twelve texts
+unchanged. Of 24 independent draws, only 6 and 7 changed. The repeated
+friendship and double book closing disappeared. Both replacements take
+place underwater. In 6 a companion appears without introduction and in
+7 the promised treasure hunt gives way to swimming. All 24 texts were
+distinct across 136 proposals, with 17 titles, 387 pages and medians of
+385 characters per book and 23 per page. I did not rerun the training
+overlap audit on the replacements.
 
 ## Sources and training
 
@@ -255,13 +295,14 @@ node "$p/compare.mjs" --json --draws=1-24 "$cache" > "$cache/old.jsonl"
 node "$p/compare.mjs" --json --draws=1-24 > "$cache/new.jsonl"
 "$py" "$p/audit_long.py" "$cache" "$cache/old.jsonl" "$cache/new.jsonl"
 node "$p/compare.mjs" --session=1-12 "$cache" .
+node "$p/compare.mjs" --session=9621-9623
 python3 -m unittest discover -s tests -v
 node --test tests/ai-picture-book.test.mjs
 python3 scripts/build_site.py
 node "$p/evaluate.mjs" _site --samples --layouts
 ```
 
-All 25 Python and 48 picture-book Node tests passed. The site built
+All 25 Python and 49 picture-book Node tests passed. The site built
 successfully. Its model and decoder matched the source files, and all
 48 browser pages matched the seeded Node replay.
 
