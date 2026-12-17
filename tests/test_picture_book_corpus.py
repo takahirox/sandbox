@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts/ai-picture-book'))
 from audit import annotations, edits, middle
 from corpus import body, check, edition, key, manifest, split
+from long_stories import CONTEXT, passages
 from train_events import fit, tokenize
 from train_prose import encode
 import stories
@@ -129,9 +130,27 @@ class StoryCorpus(unittest.TestCase):
         self.assertEqual(library.plan(tokens, [(1, '池'), (2, '月'), (4, '池')], index),
                          [1, 5, 6, 7, 4, 5, 6, 7, 5, 8, 2])
 
+    def test_literary_windows_preserve_sentences_and_end_only_once(self):
+        word = ('風', 'かぜ', False)
+        stop = ('。', '。', True)
+        quote = ('「', '「', False)
+        close = ('」', '」', True)
+        index = {t: i for i, t in enumerate([word, stop, quote, close], 4)}
+        first = [word]*(CONTEXT-8) + [stop]
+        second = [quote, word, stop, word, close]
+        self.assertEqual(list(passages(first+second, index)), [(first, False), (second, True)])
+        self.assertEqual(list(passages(first+[word], index)), [(first, False)])
+
+    def test_shipped_literary_passages_are_from_eligible_training_editions(self):
+        counts = json.loads((ROOT/'scripts/ai-picture-book/v8-editions.json').read_text())
+        eligible = {r['id'] for r in stories.editions()
+                    if r['split'] == 'train' and r['spelling'] == '新字新仮名'}
+        self.assertTrue(counts.keys() <= eligible)
+        self.assertEqual((len(counts), sum(counts.values())), (152, 768))
+
     def test_neural_export(self):
         rows = stories.editions()
-        raw = (ROOT/'projects/ai-picture-book/story-v7.bin').read_bytes()
+        raw = (ROOT/'projects/ai-picture-book/story-v8.bin').read_bytes()
         magic, length, width, layers, heads = struct.unpack_from('<4sIHBB', raw)
         self.assertEqual((magic, width, layers, heads), (b'QT01', 256, 6, 4))
         vocab = json.loads(raw[12:12+length])

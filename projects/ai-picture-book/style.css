@@ -67,8 +67,9 @@ h2 { font-size: 1.1rem }
   border: 4px solid #bb5138; box-shadow: 0 3px #f7d8a6, 0 6px #a5482d, 0 14px 28px #75452829;
 }
 article { flex: 1; min-width: 0; padding: clamp(10px, 1.6vw, 22px); display: grid; align-content: start; justify-items: center }
-article img, article canvas { width: 100%; aspect-ratio: 4 / 3; max-height: max(190px, 100svh - 360px); object-fit: contain; user-select: none }
+article img, article canvas { width: 100%; aspect-ratio: 4 / 3; max-height: max(190px, 100svh - 390px); object-fit: contain; user-select: none }
 article p {
+  line-break: strict; text-wrap: pretty;
   width: 100%; margin: .65em auto 0; font-size: clamp(1.05rem, 1.6vw, 1.37rem);
   line-height: 1.7; text-align: left; min-height: 3.4em; letter-spacing: .04em; overflow-wrap: anywhere;
 }

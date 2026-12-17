@@ -39,7 +39,7 @@ def is_action(f):
             and f[6] not in GENERIC and f[6] != '*')
 
 
-def analyze(tagger, s):
+def analyze(tagger, s, limit=LIMIT):
     tokens, actions, nouns = [], [], []
     for row in tagger.parse(s).splitlines()[:-1]:
         word, features = row.split('\t')
@@ -64,25 +64,29 @@ def analyze(tagger, s):
             if f[1] == '一般' and f[0] == '名詞' and word not in NONSPECIFIC:
                 nouns.append((len(tokens), word))
             tokens.append((word, kana, join))
-    if len(actions) < 3 or len(tokens) > LIMIT-5:
+    if len(actions) < 3 or len(tokens) > limit-5:
         return None
     return tokens, actions, nouns
 
 
-def shard(args):
-    import ipadic
-    import MeCab
+def verified_shard(cache, i):
     import pyarrow.parquet as pq
-    cache, i = args
     path = cache / ('ja' + (str(i) if i else '') + '.parquet')
     if not path.exists():
         urllib.request.urlretrieve(SHARD.replace('00000', f'{i:05}'), path)
     if sha256(path.read_bytes()).hexdigest() != HASHES[i]:
         raise ValueError('unverified shard')
+    return pq.ParquetFile(path)
+
+
+def shard(args):
+    import ipadic
+    import MeCab
+    cache, i = args
     tagger = MeCab.Tagger(ipadic.MECAB_ARGS)
     n = 0
     with (cache/f'candidates{i}').open('w') as out:
-        for batch in pq.ParquetFile(path).iter_batches(columns=['story', 'topic', 'theme']):
+        for batch in verified_shard(cache, i).iter_batches(columns=['story', 'topic', 'theme']):
             for raw, topic, theme in zip(*(c.to_pylist() for c in batch.columns)):
                 s = re.sub(r'\s+', '', raw)
                 if not (128 <= len(s) <= 265 and s.endswith('。') and 6 <= s.count('。') <= 16
