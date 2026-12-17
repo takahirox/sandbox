@@ -7,12 +7,14 @@ import { stream } from './sample.mjs';
 
 const json = process.argv.includes('--json');
 const session = process.argv.slice(2).find(arg => arg === '--session' || arg.startsWith('--session='));
-const range = session === '--session' ? '9401-9406' : session?.slice('--session='.length) ?? '1-64';
+const draws = process.argv.slice(2).find(arg => arg.startsWith('--draws='));
+if (draws && session) throw Error('Choose independent draws or session history');
+const range = session === '--session' ? '9401-9406' : (session || draws)?.split('=')[1] ?? '1-64';
 const [first, last] = range.split('-').map(Number);
 if (!/^\d+-\d+$/.test(range) || !Number.isSafeInteger(last) || first > last) {
-  throw Error('Expected --session=FIRST-LAST');
+  throw Error('Expected --session=FIRST-LAST or --draws=FIRST-LAST');
 }
-const roots = process.argv.slice(2).filter(arg => arg !== '--json' && arg !== session);
+const roots = process.argv.slice(2).filter(arg => arg !== '--json' && arg !== session && arg !== draws);
 for (const root of roots.length ? roots : ['.']) {
   const { modelURL, loadModel, generateBook, maxAttempts = 5 } = await import(pathToFileURL(resolve(root, 'projects/ai-picture-book/model.mjs')));
   const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);

@@ -1,5 +1,8 @@
 # Japanese picture books beyond the 40 plots of v6
 
+[V8](picture-book-v8.md) supersedes this model. For the historical code,
+assets and reproduction steps use [revision 01be053](https://github.com/takahirox/sandbox/tree/01be053).
+
 For [#94](https://github.com/takahirox/sandbox/issues/94), the
 [reader](ai-picture-book.md) uses a new six-layer Transformer trained
 from scratch. The [v6](picture-book-v6.md) weights and 80 dedicated

@@ -4,7 +4,7 @@ import { after, before, test } from 'node:test';
 import { chromium } from '../workers/persistent-counter/node_modules/playwright/index.mjs';
 import { previewServer } from '../scripts/capture_screenshots.mjs';
 import { prepare, portraitFile, stream } from '../scripts/ai-picture-book/sample.mjs';
-import { developmentScore, effects, generateBook, hasNarrativeConflict, hasRepeatedAction, loadModel, modelByteLimit, modelURL, places, props } from '../projects/ai-picture-book/model.mjs';
+import { developmentScore, effects, generateBook, hasNarrativeConflict, hasRepeatedAction, loadModel, modelByteLimit, modelURL, paginate, places, props, readings } from '../projects/ai-picture-book/model.mjs';
 
 // Spaces mark model word boundaries, including particles and auxiliaries.
 const conflict = text => hasNarrativeConflict(text.split(' '));
@@ -68,29 +68,21 @@ test('a narrated pair needs a second participant before the joint action', () =>
   assert.ok(!conflict(invitation + '「 うん ！ 」 と 答え まし た 。 ' + pair));
 });
 
-test('the unintroduced second singer is rejected before early acceptance', async () => {
-  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  const recent = [233, 214, 391, 179, 279, 223];
-  const random = stream(8712);
-  assert.ok(model.generate(random, recent));
-  assert.equal(model.generate(random, recent), null);
+test('the drum and diving verbs take their contextual readings', () => {
+  const tokens = [['叩き', 'はたき'], ['たい', 'たい'], ['海', 'うみ'], ['に', 'に'], ['潜り', 'くぐり'], ['まし', 'まし']];
+  assert.equal(readings(tokens).map(t => t[1]).join(''), 'たたきたいうみにもぐりまし');
 });
 
-test('the rendered pages read the drum and diving verbs in context', async () => {
-  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  const text = book => book.pages.map(p => p.line).join('').replace(/[　…]/gu, '');
-  assert.match(text(model.generate(stream(8701))), /わたしもたたきたい/);
-  const dive = generateBook(model, [314, 185, 187, 447, 1819], stream(8706));
-  assert.match(text(dive), /うみにもぐりました/);
-});
-
-test('the two independent draws with duplicate child roles never reach ranking', async () => {
-  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  for (const [seed, attempt] of [[18, 2], [50, 4]]) {
-    const random = stream(seed);
-    for (let i = 1; i < attempt; i++) model.generate(random);
-    assert.equal(model.generate(random), null, `seed ${seed}`);
-  }
+test('pagination keeps dialogue together, preserves punctuation and never pads a short story', () => {
+  const tokens = Array.from({ length: 16 }, () => [
+    ['「', '「', false], ['あのね', 'あのね', false], ['、', '、', true],
+    ['海', 'うみ', false], ['だよ', 'だよ', true], ['」', '」', true],
+    ['と', 'と', true], ['$H', '$H', false], ['が', 'が', true], ['言った', 'いった', false], ['。', '。', true],
+  ]).flat();
+  const pages = paginate(tokens, 'くま');
+  assert.equal(pages.length, 16);
+  assert.ok(pages.every(p => p.line === '「あのね、　うみだよ」と　$Hが　いった。'));
+  assert.equal(paginate(tokens.slice(0, 15 * 11), 'くま'), null);
 });
 
 test('an achievement may follow a plan or failed attempt, but cannot restart without a new event', () => {
@@ -197,52 +189,39 @@ test('an offer is not a revelation and the source should not become the pupil', 
   assert.ok(development(offer + '妖精 は 秘密 を 教え て くれ た 。') > 0);
 });
 
-test('action loops and reversals lose early acceptance and the final comparison on the shipped model', async () => {
-  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  // Replay the original title histories so earlier changes cannot hide a regression.
-  assert.equal(model.generate(stream(3085), [233, 388, 187, 185]), null);
-  for (const [seed, recent, attempt, pattern] of [
-    [8, [], 3, /貝殻を拾い上げ.*貝殻を拾い上げ/],
-    [10, [], 4, /光を浴び.*光を浴び/],
-    [32, [], 1, /森を守るために.*森を守ることに/],
-    [9412, [331], 8, /影は消えたが.*影は消え/],
-    [3086, [214, 233, 388, 187, 185], 4, /魚を川に戻し.*魚を村に戻し/],
-    [3089, [185, 219, 223, 214, 233, 388], 5, /秘密を知っている.*秘密を教えたい/],
-    [3092, [230, 419, 179, 185, 219, 223], 1, /本を読んで.*本を開き/],
-    [9406, [187, 223, 243, 214, 291], 2, /溶けてしまい.*溶けちゃう/],
-    [2602, [230], 1, /過去に行ける.*未来の世界に着き/],
-  ]) {
-    const proposals = [];
-    const winner = generateBook({ generate(...args) {
-      const book = model.generate(...args);
-      proposals.push(book);
-      return book;
-    } }, recent, stream(seed));
-    const original = proposals[attempt - 1];
-    assert.match(original.surface, pattern);
-    assert.ok(original.score < 2.6, `seed ${seed}`);
-    assert.doesNotMatch(winner.surface, pattern);
-  }
+test('results persist through a long book until the story establishes a restart', () => {
+  const trip = '島 へ 行き まし た 。 ';
+  const plan = '「 島 に 行き たい ！ 」';
+  assert.ok(development(trip + plan) < 0);
+  assert.ok(development(trip + '翌日 、 ' + plan + ' 島 に 着い た 。') > 0);
+  const open = '本 を 開い て 、 ';
+  assert.ok(development(open + '光 が 出 た 。 ' + open) < 0);
+  assert.ok(development(open + '本 を 閉じ た 。 ' + open) >= 0);
+  const search = '「 宝物 を 探そ う ！ 」 ';
+  assert.ok(development(search + '箱 の 中 に 金貨 が 入っ て い た 。') > 0);
+  assert.ok(development(search + '「 箱 の 中 に 金貨 が 入っ て い た 。 」') < 0);
+  assert.ok(conflict('「 本当に ？ 」 と $H は 聞き まし た 。 「 もちろん ！ 」 と $H は 言い まし た 。'));
 });
 
-test('the four high-scoring review proposals are rejected even with the original cast and history', async () => {
-  const model = loadModel(Uint8Array.from(await readFile(modelURL)).buffer);
-  // Replay the old title IDs independently so a changed winner in an earlier
-  // book cannot hide a regression. The third draw now chooses the cast.
-  for (const [seed, recent, attempts] of [
-    [1504, [179, 471, 391], 4],
-    [1506, [245, 274, 179, 471, 391], 3],
-    [1509, [219, 662, 331, 245, 274, 179], 3],
-    [1510, [471, 219, 662, 331, 245, 274], 3],
-  ]) {
-    const random = stream(seed);
-    let book;
-    for (let i = 0; i < attempts; i++) {
-      let draw = 0;
-      book = model.generate(() => ++draw === 3 ? 0 : random(), recent);
-    }
-    assert.equal(book, null, `seed ${seed}`);
-  }
+test('slow devices finish a usable book before spending more time ranking', () => {
+  const proposals = [null, { score: 1 }, { score: 3 }];
+  const book = generateBook({ generate: () => proposals.shift() }, [], Math.random, () => true);
+  assert.deepEqual(book, { score: 1, attempts: 2 });
+  assert.equal(proposals.length, 1);
+});
+
+test('v8 rejects contradictory scenes and unfinished endings', () => {
+  for (const text of [
+    '雨 が 降っ て い た 。 「 雨 が 降る かも しれ ない 」',
+    '$H と $F は すぐ に $F の 後 を 追っ た 。',
+    '山 の 頂上 に 着い た 。 二 人 は 登り 続け た 。',
+    '$H は 考え た 。 近く に い た $H が 声 を かけ た 。',
+    'かくれんぼ や かくれんぼ を し た 。',
+    '果たして 帰れる の でしょ う か 。',
+  ]) assert.ok(conflict(text), text);
+  assert.ok(!conflict('頂上 に 着い た 。 翌日 、 次 の 山 を 登り 続け た 。'));
+  assert.equal(readings([['を', 'を'], ['後', 'ご'], ['に', 'に']])[1][1], 'あと');
+  assert.equal(readings([['水', 'すい'], ['を', 'を']])[0][1], 'みず');
 });
 
 test('the shipped Transformer samples personalized, illustrated pages within the reading bounds', async () => {
@@ -254,15 +233,22 @@ test('the shipped Transformer samples personalized, illustrated pages within the
     assert.match(book.pages.at(-1).line, /。$/u);
     const whole = book.pages.map(p => p.line).join('').replace(/[　…]/gu, '');
     assert.ok(whole.includes(book.title));
+    assert.ok(whole.length > 340);
     assert.equal(whole.split('「').length, whole.split('」').length);
     assert.equal(new Set(book.pages.map(p => p.line)).size, book.pages.length);
     assert.ok(!recent.includes(book.titleId));
     recent.push(book.titleId);
     assert.match(book.title, /^[ぁ-んー]+$/u);
     assert.ok(book.pages[0].line.includes('$H'));
+    let introduced = false;
     for (const p of book.pages) {
+      introduced ||= p.line.includes(book.friend);
+      if (!introduced) assert.equal(p.together, false);
       assert.equal(p.friend, book.friend);
-      assert.match(p.line.replaceAll('$H', 'そら'), /^[ぁ-んー「」、。！？　…]{7,52}$/u);
+      assert.match(p.line.replaceAll('$H', 'そら'), /^[ぁ-んー「」、。！？　]{8,62}$/u);
+      assert.match(p.line, /[。、」！？]$/u);
+      assert.equal(p.line.split('「').length, p.line.split('」').length);
+      assert.ok(p.line.replaceAll('$H', 'あ'.repeat(12)).length <= 82);
       assert.ok(places.includes(p.place));
       assert.ok(p.effect === 'item' ? props.includes(p.prop) : effects.includes(p.effect));
     }
@@ -291,7 +277,7 @@ test('a matching teacher fingerprint vetoes a completed neural sample', async ()
   const bytes = Uint8Array.from(await readFile(modelURL));
   const view = new DataView(bytes.buffer);
   const start = 12 + view.getUint32(4, true);
-  assert.equal(view.getUint32(start, true), 78918);
+  assert.equal(view.getUint32(start, true), 86910);
   const book = loadModel(bytes.buffer).generate(stream(2));
   const text = book.reading.replace(/[　…。、「」！？]/gu, '');
   let hash = 2166136261;
@@ -334,7 +320,7 @@ after(async () => {
 
 async function open(t, init, model) {
   const page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 412, height: 820 } });
-  page.setDefaultTimeout(16000);
+  page.setDefaultTimeout(46000);
   const errors = [], paths = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('websocket', () => errors.push('WebSocket'));
@@ -344,12 +330,12 @@ async function open(t, init, model) {
     const file = url.pathname.slice(root.length);
     if (url.origin !== preview.origin || !url.pathname.startsWith(root) || url.search
         || !['', 'app.mjs', 'shelf.mjs', 'portrait.mjs', 'character.mjs', 'art.mjs', 'style.css',
-          'limits.mjs', 'model.mjs', 'worker.mjs', 'story-v7.bin', 'narration.mjs'].includes(file) || req.method() !== 'GET') {
+          'limits.mjs', 'model.mjs', 'worker.mjs', 'story-v8.bin', 'narration.mjs'].includes(file) || req.method() !== 'GET') {
       errors.push('unexpected network request');
       return route.abort();
     }
     paths.push(file);
-    if (model && file === 'story-v7.bin') return model(route);
+    if (model && file === 'story-v8.bin') return model(route);
     if (file === 'worker.mjs') {
       // Fix only the worker's random stream, still running the real trained weights.
       const response = await route.fetch();
@@ -618,7 +604,7 @@ test('local portrait, literal name, turns, rotation, atomic save, reload without
   await page.click('#prev');
   await page.click('#save');
   await page.getByText('ほぞんずみ').waitFor();
-  assert.equal(paths.filter(path => path === 'story-v7.bin').length, 1);
+  assert.equal(paths.filter(path => path === 'story-v8.bin').length, 1);
   const savedKeys = await page.evaluate(async () => {
     const shelf = await import('./shelf.mjs');
     const [cover] = await shelf.list();
@@ -634,7 +620,7 @@ test('local portrait, literal name, turns, rotation, atomic save, reload without
   await page.click('.cover');
   assert.deepEqual(await snapshot(page), first);
   assert.ok(await page.isDisabled('#save'));
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v7.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v8.bin'));
   await page.click('#library');
   page.once('dialog', d => d.dismiss());
   await page.click('.remove');
@@ -719,7 +705,7 @@ test('cancel and timeout both terminate a stalled worker', async t => {
     };
     const timer = window.setTimeout;
     window.setTimeout = (fn, ms, ...args) => {
-      if (ms === 15000) window.expire = fn;
+      if (ms === 45000) window.expire = fn;
       return timer(fn, ms, ...args);
     };
   });
@@ -873,7 +859,7 @@ test('a full shelf lets the reader free space and explicitly save the same illus
   await page.click('#library');
   await page.getByRole('button', { name: title, exact: true }).click();
   await narrateAll(page, original.map(([line]) => line));
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v7.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v8.bin'));
 });
 
 test('denied camera, bad file and canceled decode allow local recovery', async t => {
@@ -1287,5 +1273,5 @@ test('a pre-illustration shelf book opens byte-for-byte without portrait or stor
     new Uint8Array(await window.images.get(image.src).arrayBuffer()));
   assert.ok(oldImage.equals(bytes));
   assert.equal(await page.textContent('article p'), 'もり');
-  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v7.bin'));
+  assert.ok(!paths.includes('worker.mjs') && !paths.includes('story-v8.bin'));
 });

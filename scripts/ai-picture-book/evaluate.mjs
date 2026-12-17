@@ -11,7 +11,7 @@ const browser = await chromium.launch({ args: ['--enable-precise-memory-info'] }
 try {
   console.log(browser.version());
   const page = await browser.newPage({ viewport: { width: 412, height: 820 } });
-  page.setDefaultTimeout(18000);
+  page.setDefaultTimeout(48000);
   await page.addInitScript(() => {
     const now = () => performance.now();
     const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
@@ -61,7 +61,7 @@ try {
       requestAnimationFrame(tick);
       document.querySelector(selector).click();
       while (document.querySelector('#reader').hidden) {
-        if (now() - window.started > 16000 || document.querySelector('#error').textContent) throw Error('generation failed');
+        if (now() - window.started > 46000 || document.querySelector('#error').textContent) throw Error('generation failed');
         await frame();
       }
       await document.querySelector('article img').decode();
@@ -129,13 +129,47 @@ try {
       await page.waitForSelector('#speech-status:not(:empty)', { timeout: 360000 });
       console.log(await page.textContent('#speech-status'), Date.now() - start, await page.textContent('#position'));
     }
+    if (process.argv.includes('--layouts')) {
+      stats.layouts = {};
+      for (const [width, height] of [[412, 820], [390, 800], [1280, 720]]) {
+        await page.setViewportSize({ width, height });
+        await page.waitForFunction(n => document.querySelectorAll('article').length === n, width > 1000 ? 2 : 1);
+        stats.layouts[width] = await page.evaluate(async pages => {
+          const lines = [];
+          let extraHeight = 0;
+          while (true) {
+            for (const article of document.querySelectorAll('article')) {
+              const image = article.querySelector('img');
+              await image.decode();
+              const p = article.querySelector('p');
+              const range = document.createRange();
+              range.selectNodeContents(p);
+              const rects = [...range.getClientRects()];
+              if (p.textContent !== pages[lines.length].line.replaceAll('$H', 'そら')
+                  || p.scrollWidth > p.clientWidth || document.documentElement.scrollWidth > innerWidth
+                  || rects.some(r => r.top < image.getBoundingClientRect().bottom - 1
+                    || r.bottom > article.getBoundingClientRect().bottom + 1)) throw Error('reader layout');
+              lines.push(new Set(rects.map(r => r.top)).size);
+            }
+            extraHeight = Math.max(extraHeight, document.documentElement.scrollHeight - innerHeight);
+            if (document.querySelector('#next').disabled) break;
+            document.querySelector('#next').click();
+          }
+          if (lines.length !== pages.length) throw Error('page count');
+          while (!document.querySelector('#prev').disabled) document.querySelector('#prev').click();
+          return { lines, extraHeight };
+        }, stats.model.pages);
+      }
+      await page.setViewportSize({ width: 412, height: 820 });
+      await page.waitForFunction(() => document.querySelectorAll('article').length === 1);
+    }
     console.log(JSON.stringify(stats, (_, v) => typeof v === 'number' ? +v.toFixed(2) : v));
     if (samples) {
       const jpg = await page.evaluate(async pages => {
         const count = pages.length;
         const sheet = document.createElement('canvas');
         sheet.width = 960;
-        sheet.height = 304 * Math.ceil(count / 3);
+        sheet.height = 336 * Math.ceil(count / 3);
         const c = sheet.getContext('2d');
         c.fillStyle = '#fffcf0';
         c.fillRect(0, 0, sheet.width, sheet.height);
@@ -147,7 +181,7 @@ try {
           await image.decode();
           const text = document.querySelector('article p').textContent;
           if (text !== pages[j].line.replaceAll('$H', 'そら')) throw Error('reader mismatch');
-          const x = j % 3 * 320, y = Math.floor(j / 3) * 304;
+          const x = j % 3 * 320, y = Math.floor(j / 3) * 336;
           c.drawImage(image, x, y, 320, 240);
           const lines = text.match(/.{1,20}/gu);
           lines.forEach((line, k) => c.fillText(line, x + 160, y + 259 + k * 19, 308));
@@ -155,7 +189,7 @@ try {
         }
         return sheet.toDataURL('image/jpeg', .88).split(',')[1];
       }, stats.model.pages);
-      await writeFile('docs/picture-book-v7-' + seed + '.jpg', Buffer.from(jpg, 'base64'));
+      await writeFile('docs/picture-book-v8-' + seed + '.jpg', Buffer.from(jpg, 'base64'));
     }
   }
 } finally {

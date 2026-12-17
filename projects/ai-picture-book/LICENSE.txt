@@ -20,9 +20,18 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Picture-book model notice (story-v7.bin)
+Picture-book model notice (story-v8.bin)
 The MIT grant covers the project's original code, artwork and model
 contributions. Third-party material retains its own terms.
+
+Japanese public-domain editions in Aozora Bunko
+https://www.aozora.gr.jp/guide/kijyunn.html
+Work credits, editions, source links and changes are recorded in
+https://github.com/takahirox/sandbox/blob/main/scripts/ai-picture-book/works.jsonl
+https://github.com/takahirox/sandbox/blob/main/scripts/ai-picture-book/additional-works.jsonl
+https://github.com/takahirox/sandbox/blob/main/docs/picture-book-v8.md
+The modified bibliographic data are credited to Aozora Bunko under
+CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
 
 SimpleStories-JA, The SimpleStories Project
 https://huggingface.co/datasets/SimpleStories/SimpleStories-JA/tree/d25370316dd77ec0ee4fd9db57bfe57075cf4b90

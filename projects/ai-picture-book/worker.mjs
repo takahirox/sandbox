@@ -1,6 +1,6 @@
 import { generateBook, loadModel, modelURL, modelByteLimit } from './model.mjs';
 
-const expected = 'dc3834d045c30602e4654252d64ceb47df15433362244dd4a013a1637f84c379';
+const expected = '217870c02e10a12747ce5916d0b1eeae82f1677135a1eb6af8e004bd47566019';
 
 self.onmessage = async ({ data: recent }) => {
   try {
@@ -12,7 +12,9 @@ self.onmessage = async ({ data: recent }) => {
     if (Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('') !== expected) throw Error();
     const model = loadModel(bytes);
     const ready = performance.now();
-    const book = generateBook(model, recent);
+    // On slower devices return the best complete candidate so far
+    // before spending another full pass on ranking.
+    const book = generateBook(model, recent, Math.random, () => performance.now() - ready >= 10000);
     if (book) {
       const { title, titleId, friend, attempts, pages } = book;
       postMessage({ title, titleId, friend, attempts, pages, numericBytes: model.numericBytes,

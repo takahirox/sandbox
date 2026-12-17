@@ -373,7 +373,7 @@ export function paint(canvas, scene, character, page = 0) {
   const palX = flip ? 249 : close ? 736 : 684;
   const airborne = pose === 'fly' || pose === 'jump';
   const feet = pose === 'fly' ? (close ? 520 : 452) : airborne ? 535 : 610;
-  for (const x of [heroX, palX]) oval(x, 611, airborne ? 73 : 111, 17, '#573c472a');
+  for (const x of scene.together === false ? [heroX] : [heroX, palX]) oval(x, 611, airborne ? 73 : 111, 17, '#573c472a');
   // The event can outlast a change of scenery, e.g. moonlight over a town.
   if (scene.night && effect !== 'stars') {
     for (let i = 0; i < 20; i++) star(rand() * 960, rand() * 190, .12, cream);
@@ -720,7 +720,7 @@ export function paint(canvas, scene, character, page = 0) {
     at(0, -265, 1, flip ? -tilt : tilt, () => portrait(character ?? example, expression(scene)));
   });
 
-  at(palX, feet, close ? 1.07 : .94, effect === 'sleep' && !squirrels ? .38 : airborne ? -.18 : .06, () => {
+  if (scene.together !== false) at(palX, feet, close ? 1.07 : .94, effect === 'sleep' && !squirrels ? .38 : airborne ? -.18 : .06, () => {
     const tint = { うさぎ: cream, くま: '#ab6338', ねこ: '#f7a445', きつね: '#ea7033', ぱんだ: '#fff9e6', たぬき: '#c89769' }[friend];
     const mask = ['ぱんだ', 'たぬき'].includes(friend);
     for (const d of [-1, 1]) {
