@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts/ai-picture-book'))
 from audit import annotations, edits, middle
 from corpus import body, check, edition, key, manifest, split
+from long_stories import CONTEXT, passages
 from train_events import fit, tokenize
 from train_prose import encode
 import stories
@@ -130,7 +131,6 @@ class StoryCorpus(unittest.TestCase):
                          [1, 5, 6, 7, 4, 5, 6, 7, 5, 8, 2])
 
     def test_literary_windows_preserve_sentences_and_end_only_once(self):
-        from long_stories import CONTEXT, passages
         word = ('風', 'かぜ', False)
         stop = ('。', '。', True)
         quote = ('「', '「', False)
