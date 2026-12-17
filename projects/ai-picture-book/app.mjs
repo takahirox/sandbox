@@ -141,7 +141,7 @@ function generate() {
     create();
     report('えほんを つくれませんでした。もういちど ためしてね。');
   }
-  timeout = setTimeout(fail, 15000);
+  timeout = setTimeout(fail, 45000);
   try {
     worker = new Worker('./worker.mjs', { type: 'module' });
     worker.onerror = worker.onmessageerror = fail;
@@ -158,7 +158,7 @@ function generate() {
           const image = await encode(scene, pages.length);
           if (id !== revision) return;
           pages.push({ text: scene.line.replaceAll('$H', () => hero), image,
-            alt: scene.place + 'の ' + hero + 'と ' + scene.friend });
+            alt: scene.place + 'の ' + hero + (scene.together ? 'と ' + scene.friend : '') });
           progress.value = pages.length;
         }
         recent.unshift(data.titleId);
