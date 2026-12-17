@@ -110,8 +110,26 @@ test('ranking recognizes short repeated actions and circular decisions across cl
   ]) assert.ok(hasRepeatedAction(text.split(' ')), text);
 });
 
+test('ranking catches completed outcomes restated as abilities or across clauses', () => {
+  for (const text of [
+    '$H は 新しい 友達 を 作る こと が でき まし た 。 $H は 、 貝殻 を 持っ て 、 海 の 中 で 友達 を 作り まし た 。',
+    '友達 を 作っ た 。 生き物 たち と 友達 に なり 、 毎日 遊ん だ 。',
+    '船 を 作り 、 船 を 作っ た 。',
+    '宝物 を 見つけ た 。 宝物 を 見つける こと が でき た の です 。',
+    '島 は 揺れ 、 島 が 揺れ まし た 。',
+    '風船 は 高く 高く 、 高く 上がっ て いき まし た 。',
+  ]) assert.ok(hasRepeatedAction(text.split(' ')), text);
+});
+
 test('ranking allows quoted echoes, changes of actor or object, plans and restarts', () => {
   for (const text of [
+    '$H は 友達 を 作る こと が でき た 。 $F も 友達 を 作っ た 。',
+    '船 を 作る こと が でき なかっ た 。 船 を 作っ た 。',
+    '友達 を 作る こと に し た 。 友達 に なっ た 。',
+    '「 友達 を 作っ た よ ！ 」 友達 に なっ た 。',
+    '島 は 揺れ 、 船 が 揺れ まし た 。',
+    '島 が 揺れ た 。 もう一度 島 が 揺れ た 。',
+    '風船 は 高く 高く 、 空 に 上がっ た 。',
     '「 光 を 浴び た ！ 」 と 言っ た 。 光 を 浴び ながら 笑っ た 。',
     '$H は 光 を 浴び た 。 $F は 光 を 浴び た 。',
     '小鳥 が 森 へ 飛ん だ 。 小鳥 は 山 へ 飛ん だ 。',

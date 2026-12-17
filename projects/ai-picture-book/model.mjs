@@ -479,6 +479,14 @@ export function hasRepeatedAction(words) {
     if (word === '。' || word === '」') subject = purpose = undefined;
     if (/^(?:翌日|再び|また|もう一度|何度も|新しい|別|落とし|戻っ|戻り|現れ)$/.test(word)) recent.clear();
 
+    // Allow doubled emphasis, but discount a third consecutive copy
+    // even across pauses (高く高く、高く上がった).
+    if (word.length > 1) {
+      const second = words[i + 1] === '、' ? i + 2 : i + 1;
+      const third = words[second + 1] === '、' ? second + 2 : second + 1;
+      if (word === words[second] && word === words[third]) return true;
+    }
+
     // A second description of carrying something home can omit the object.
     if (/^(?:持っ|持ち帰[りっ])$/.test(word)) {
       const clause = words.slice(i, i + 12).join('');
@@ -486,7 +494,9 @@ export function hasRepeatedAction(words) {
     }
 
     const noun = words[i - 1];
-    const object = word === 'を';
+    // 友達を作る and 友達になる can narrate the same outcome.
+    const friendship = noun === '友達' && word === 'に' && /^な[りっる]$/.test(words[i + 1]);
+    const object = word === 'を' || friendship;
     let start = i + 1;
     if (!object) {
       if (!/^[はがも]$/.test(word)) continue;
@@ -494,17 +504,24 @@ export function hasRepeatedAction(words) {
       if (/^[にへ]$/.test(words[start + 1])) start += 2; // 静かに消えた, 空へ飛んだ
       // Restrict subject matches to changes of state or position. Repeated
       // speech tags, reactions and names are common even in good stories.
-      if (!/^(?:消え|近づ[いき]|離れ|飛[びん]|飛び立[ちっ]|止ま[りっ])$/.test(words[start])) continue;
+      if (!/^(?:消え|揺れ|近づ[いき]|離れ|飛[びん]|飛び立[ちっ]|止ま[りっ])$/.test(words[start])) continue;
     }
     const verb = words[start], ending = words[start + 1];
-    const stem = /^(?:拾[いっ]|近づ[いき]|飛[びん]|飛び立[ちっ]|止ま[りっ])$/.test(verb) ? verb.slice(0, -1) : verb;
+    // 作ることができた reports success, unlike a decision (ことにした)
+    // or a failed attempt (ことができなかった).
+    const succeeded = ending === 'こと' && words[start + 2] === 'が'
+      && words[start + 3] === 'でき' && narratedPast(words, start + 3);
+    let stem = verb;
+    if (friendship) stem = '作';
+    else if (/^(?:作[りっるれ]|拾[いっう]|近づ[いき]|飛[びん]|飛び立[ちっ]|止ま[りっ])$/.test(verb)
+        || (succeeded && verb.endsWith('る'))) stem = verb.slice(0, -1);
     // Flying to two different places can represent progress.
     const destination = start > i + 1 && stem !== '消え' ? words[i + 1] : '';
     const key = noun + (object ? 'を' : 'が') + destination + stem;
     if (ending === 'ため') purpose = key;
     if (ending === 'こと' && words[start + 2] === 'に' && key === purpose) return true;
     // Count narrated actions, excluding wishes, plans and negative forms.
-    if (!/^(?:まし|た|て|で|だ|ながら|、)$/.test(ending)) continue;
+    if (!succeeded && !/^(?:まし|た|て|で|だ|ながら|、)$/.test(ending)) continue;
     const previous = recent.get(key);
     if (previous && position - previous.position <= 24
         && (!subject || !previous.subject || previous.subject === subject)) return true;
@@ -694,8 +711,8 @@ function sampler(vocab, step, copies) {
     const callback = opening.some(id => details.includes(id) && ending.includes(id));
     const cast = role === companion ? ids.slice(0, Math.ceil(ids.length * .65)).includes(companion)
       : !ids.includes(companion);
-    const repeated = /(.{12,}).+\1|([^。、「」]{3,})[^。、「」]{0,4}、\2/u.test(surface)
-      || hasRepeatedAction(words);
+    const repeatedAction = hasRepeatedAction(words);
+    const repeated = repeatedAction || /(.{12,}).+\1|([^。、「」]{3,})[^。、「」]{0,4}、\2/u.test(surface);
     const summary = /楽しい(?:時間|思い出|冒険|日々)|心に残|胸に刻|楽しく過ご|大切に(?:し|する)|ことを学|ことを誓|心が満た|幸せな気持ち/.test(surface);
     // A mention in passing or a contrast word alone says little about
     // continuity. Prefer a sustained topic and fluent, economical prose.
@@ -718,13 +735,17 @@ function sampler(vocab, step, copies) {
     const narration = surface.replace(/「[^」]*」/gu, '');
     const result = /(?:届[いき]|取り戻し|助け|咲[いき]|渡し|返し|直[しっ]|受け取[りっ]|分け|贈[りっ]|見つ(?:け|かっ|かり)|持ち帰[りっ]|戻[りっ]|完成し|開け|開[いき]|作[っり]|降り)(?:てくれ|まし)?た(?!い|く)/.test(
       narration.slice(Math.floor(narration.length / 2)));
+    // A repeated action can itself trigger both outcome bonuses. Keep
+    // unresolved goals as penalties even when withholding those bonuses.
+    const development = developmentScore(words);
+    const progress = repeatedAction ? Math.min(0, development) : development + .8 * Number(result);
     const abstract = (surface.match(/自分の力|夢|信じ|心の中|努力|勇気|大切|気づ|思い出|守り神|感じ|本当の|精霊/g) || []).length;
     const counts = new Map();
     for (const id of ids) counts.set(id, (counts.get(id) || 0) + 1);
     const recycled = details.some(id => counts.get(id) > 10);
     // Give average surprise more weight than a single incidental callback.
     // Center it at 0.65 nats per token to keep the existing score scale.
-    return developmentScore(words) + .8 * Number(result) - .4 * abstract - Number(recycled)
+    return progress - .4 * abstract - Number(recycled)
       + .5 * Number(callback) + .35 * Number(ids.includes(motif)) + .45 * Number(cast)
       + .3 * Number(focused) + .45 * Number(surface.includes('「'))
       + 4 * (.65 - meanCost) - Math.max(0, 250 - ids.length, ids.length - 310) / 55
