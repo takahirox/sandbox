@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#faf4e7">
+  <title>Treasure Hunt · AR Hide and Seek</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <main>
+    <figure>
+      <img src="./preview.jpg" width="1536" height="1024" alt="A little walnut and brass chest between books and a leafy plant">
+      <figcaption>Scene preview</figcaption>
+    </figure>
+    <section>
+      <div class="eyebrow">
+        <svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" aria-hidden="true">
+          <circle cx="16" cy="16" r="12"/><path d="M16 0v6m0 20v6M0 16h6m20 0h6"/>
+          <path d="m23 9-4 10-10 4 4-10z"/><path d="m23 9-4 10-6-6z" fill="currentColor"/>
+        </svg>
+        AR hide &amp; seek
+      </div>
+      <h1>Treasure Hunt</h1>
+      <p>Hide three chests around one room. Pass the phone to a friend and see if they can find them all.</p>
+      <div class="launch">
+        <button id="start" disabled>Start AR</button>
+        <p id="status" role="status">Requires Android Chrome with ARCore, anchors and depth sensing.</p>
+      </div>
+      <small>Watch your step. Choose safe, easy-to-reach spots.<br>Camera and room data stay on this phone.</small>
+    </section>
+  </main>
+  <div id="overlay" hidden>
+    <header><strong id="count"></strong><button id="exit">Exit</button></header>
+    <div id="controls">
+      <div id="message" role="status"></div>
+      <div class="actions">
+        <button id="undo">Undo</button>
+        <button id="action"></button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
