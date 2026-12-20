@@ -38,6 +38,8 @@ the URL. Directories without an entry point are not published.
 See [Happy cat](projects/happy-cat/index.html) for a standalone static example.
 The [walk to hospital](projects/walk-to-hospital/index.html) toy uses large arrow
 buttons (tap or hold) and keyboard arrows to walk, arrive, and play again.
+[AR Hide and Seek](docs/ar-hide-and-seek.md) lets two players take turns
+hiding and finding treasure chests in one room on a depth-capable Android phone.
 The [Japanese three-choice quiz](docs/kids-ai-quiz.md) uses a small trained
 language model to generate and check rounds in the browser.
 The [Japanese picture book](docs/ai-picture-book.md) draws a character from a
@@ -96,7 +98,7 @@ npm exec --prefix workers/persistent-counter -- playwright install chromium
 python3 -m unittest discover -s tests -v
 node --test tests/pokemon-coin-flip.test.cjs tests/gallery.test.mjs tests/walk-to-hospital.test.mjs tests/learn-the-clock.test.mjs \
   tests/kids-ai-quiz.test.mjs tests/kids-ai-quiz-browser.test.mjs \
-  tests/ai-picture-book.test.mjs tests/photo-puzzle.test.mjs tests/photo-puzzle-browser.test.mjs
+  tests/ai-picture-book.test.mjs tests/ar-hide-and-seek.test.mjs tests/photo-puzzle.test.mjs tests/photo-puzzle-browser.test.mjs
 python3 scripts/build_site.py
 python3 -m http.server 8000 --directory _site
 ```
